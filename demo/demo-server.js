@@ -29,6 +29,7 @@ const state = {
   outputs: { led: outputFor('led'), stream: outputFor('stream') },
   media: null, settings: { nextPlaysVideo: true }, playlist: null,
   rundown: { title: '', startTime: '', items: [], current: null, itemStarted: 0, showStarted: null, heldAt: null, actuals: {} },
+  message: '',
 };
 const ready = (async () => {
   const items = await (await fetch('demo-data/library.json')).json();
@@ -383,6 +384,12 @@ function handleInner(msg, t) {
       if (rd.heldAt != null) { rd.itemStarted += t - rd.heldAt; rd.heldAt = null; } else rd.heldAt = t;
       return 'state';
     }
+    case 'presenterMessage': {
+      const text = typeof msg.text === 'string' ? msg.text.trim().slice(0, 300) : '';
+      if (text === state.message) return null;
+      state.message = text;
+      return 'state';
+    }
     case 'rundownReset': Object.assign(state.rundown, { current: null, heldAt: null, showStarted: null, actuals: {} }); return 'state';
     case 'playlistUpdate': return playlistUpdate(pid, msg) ? 'both' : null;
     default: return null;
@@ -508,7 +515,7 @@ function onWs(c, text) {
   let msg;
   try { msg = JSON.parse(text); } catch { return; }
   if (msg.type === 'hello') {
-    c.role = msg.role === 'control' ? 'control' : 'output';
+    c.role = msg.role === 'control' ? 'control' : msg.role === 'presenter' ? 'presenter' : 'output';
     c.output = c.role === 'output' ? String(msg.output || 'stream').slice(0, 32) : undefined;
     if (c.role === 'output' && validName(c.output) && !state.outputs[c.output]) {
       state.outputs[c.output] = outputFor(c.output);

@@ -106,7 +106,8 @@ public class MainActivity extends Activity {
 
     /** หน้าจอ output (LED / Stream) = เต็มจอ ซ่อนแถบระบบ, หน้าอื่นแสดงแถบตามปกติ */
     private void applyFullscreen(String url) {
-        boolean output = url != null && (url.contains("/output/") || url.contains("output.html"));
+        boolean output = url != null && (url.contains("/output/") || url.contains("output.html")
+                || url.contains("/presenter") || url.contains("presenter.html"));
         WindowInsetsController c = getWindow().getInsetsController();
         if (c == null) {
             int flags = output

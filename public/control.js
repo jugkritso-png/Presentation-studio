@@ -571,6 +571,7 @@
 
   // ---------- Outputs ----------
   function renderOutputs() {
+    renderPresenter();
     const n = clients.filter((c) => c.role === 'output').length;
     const badge = $('#tabOutCount');
     badge.hidden = !n;
@@ -593,6 +594,35 @@
     if (window.PS_DEMO) return `${location.origin}${PSMedia.base}/output.html?out=${encodeURIComponent(name)}`;
     return `${base}/output/${encodeURIComponent(name)}${outputToken ? `?t=${encodeURIComponent(outputToken)}` : ''}`;
   }
+
+  // ---------- จอผู้พูด ----------
+  function presenterUrl() {
+    if (window.PS_DEMO) return `${location.origin}${PSMedia.base}/presenter.html`;
+    const base = publicUrl || `${location.protocol}//${serverHost}`;
+    return `${base}/presenter${outputToken ? `?t=${encodeURIComponent(outputToken)}` : ''}`;
+  }
+  function renderPresenter() {
+    const url = presenterUrl();
+    if ($('#presUrl').value !== url) { $('#presUrl').value = url; $('#presOpen').href = url; }
+    const n = clients.filter((c) => c.role === 'presenter').length;
+    $('#presClients').textContent = n ? `${n} จอเชื่อมต่อ` : 'ยังไม่มีจอเชื่อมต่อ';
+    $('#presDot').classList.toggle('on', n > 0);
+    const msg = (state && state.message) || '';
+    $('#presCard').classList.toggle('has-msg', !!msg);
+    $('#presClear').disabled = !msg;
+    const input = $('#presMsg');
+    if (document.activeElement !== input && input.dataset.sent !== msg) { input.value = msg; input.dataset.sent = msg; }
+    for (const b of $$('#presPresets .chip')) b.setAttribute('aria-pressed', String(b.textContent === msg));
+  }
+  const sendMessage = (text) => { cmd('presenterMessage', { text }); $('#presMsg').dataset.sent = ''; };
+  $('#presForm').addEventListener('submit', (e) => { e.preventDefault(); sendMessage($('#presMsg').value); $('#presMsg').blur(); });
+  $('#presClear').addEventListener('click', () => { $('#presMsg').value = ''; sendMessage(''); });
+  $$('#presPresets .chip').forEach((b) => b.addEventListener('click', () => sendMessage(b.getAttribute('aria-pressed') === 'true' ? '' : b.textContent)));
+  $('#presCopy').addEventListener('click', () => {
+    const url = $('#presUrl').value;
+    (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject())
+      .then(() => toast('คัดลอกลิงก์แล้ว'), () => { $('#presUrl').select(); document.execCommand('copy'); toast('คัดลอกลิงก์แล้ว'); });
+  });
 
   function buildOutputCard(name) {
     const card = $('#outputTpl').content.firstElementChild.cloneNode(true);

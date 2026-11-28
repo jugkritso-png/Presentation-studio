@@ -61,5 +61,6 @@ cp "$ROOT"/demo/demo.js "$ROOT"/demo/demo-server.js "$ROOT"/demo/demo.css "$ROOT
 inject='<link rel="stylesheet" href="demo.css">\n<script src="demo.js"></script>'
 sed -e 's#/static/##g' -e "s#</title>#</title>\n$inject#" "$ROOT/public/control.html" > "$OUT/index.html"
 sed -e 's#/static/##g' -e "s#</title>#</title>\n$inject#" "$ROOT/public/output.html" > "$OUT/output.html"
+sed -e 's#/static/##g' -e "s#</title>#</title>\n$inject#" "$ROOT/public/presenter.html" > "$OUT/presenter.html"
 touch "$OUT/.nojekyll"
 echo "✔ เว็บเดโมพร้อม: $OUT ($(du -sh "$OUT" | cut -f1))"

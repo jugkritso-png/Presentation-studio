@@ -61,6 +61,9 @@ pub struct Meta {
     pub videos: Vec<VideoInfo>,
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// โน้ตผู้พูดต่อหน้า (index 0 = หน้า 1)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     /// มีค่าเมื่อรายการนี้เป็น Playlist (kind = "playlist")
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playlist: Option<PlaylistDef>,
@@ -225,6 +228,8 @@ pub struct StudioState {
     pub playlist: Option<PlaylistRun>,
     /// ลำดับรายการของงาน
     pub rundown: Rundown,
+    /// ข้อความจากผู้ควบคุมถึงผู้พูด (ว่าง = ไม่มี)
+    pub message: String,
 }
 
 /// หนึ่งช่วงในลำดับรายการ (Rundown)
@@ -280,7 +285,7 @@ impl Default for StudioState {
         for n in ["led", "stream"] {
             outputs.insert(n.to_string(), OutputSettings::for_name(n));
         }
-        Self { program: None, preview: None, outputs, media: None, settings: Settings::default(), playlist: None, rundown: Rundown::default() }
+        Self { program: None, preview: None, outputs, media: None, settings: Settings::default(), playlist: None, rundown: Rundown::default(), message: String::new() }
     }
 }
 
@@ -899,6 +904,13 @@ impl Studio {
                     None => rd.held_at = Some(now),
                 }
             }
+            "presenterMessage" => {
+                let text: String = msg.get("text").and_then(Value::as_str).unwrap_or("").trim().chars().take(300).collect();
+                if text == self.state.message {
+                    return CmdOutcome::Nothing;
+                }
+                self.state.message = text;
+            }
             "rundownReset" => {
                 let rd = &mut self.state.rundown;
                 rd.current = None;
@@ -1026,7 +1038,7 @@ mod tests {
                     VideoInfo { id: "v2".into(), slide: 3, file: "video-2.mp4".into(), name: "b".into(), x: 0.0, y: 0.0, w: 1.0, h: 1.0,
                         autoplay: true, looped: true, muted: true, volume: 1.0, duration: None },
                 ],
-                warnings: vec![],
+                warnings: vec![], notes: vec![],
                 playlist: None,
                 link: None,
                 rev: 0,
@@ -1042,7 +1054,7 @@ mod tests {
             slide_ext: Some(".png".into()), thumb_ext: Some(".jpg".into()), convert_ms: None,
             videos: vec![VideoInfo { id: "v1".into(), slide: 1, file: "video-1.mp4".into(), name: id.into(), x: 0.0, y: 0.0, w: 1.0, h: 1.0,
                 autoplay: true, looped: false, muted: false, volume: 1.0, duration: dur }],
-            warnings: vec![], playlist: None, link: None, rev: 0,
+            warnings: vec![], notes: vec![], playlist: None, link: None, rev: 0,
         }
     }
 
@@ -1089,6 +1101,8 @@ mod tests {
         assert_eq!(s.state.rundown.current.as_deref(), Some("a"));
         assert!(s.forget("p1"));
         assert_eq!(s.state.rundown.items[1].pid, None);
+        assert!(matches!(s.handle_command(&json!({"action":"presenterMessage","text":"  เหลือ 2 นาที "}), 0), CmdOutcome::StateChanged));
+        assert_eq!(s.state.message, "เหลือ 2 นาที");
         s.handle_command(&json!({"action":"rundownReset"}), 0);
         assert!(s.state.rundown.current.is_none() && s.state.rundown.actuals.is_empty());
     }
