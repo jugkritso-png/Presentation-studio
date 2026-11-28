@@ -273,9 +273,10 @@
   function tickMedia() {
     if (!state) return;
     const rem = playlistRemaining();
-    const hint = $('#mediaPanel .hint');
+    const hint = $('#mediaHint');
+    if (!hint.dataset.html) hint.dataset.html = hint.innerHTML;
     if (rem) hint.textContent = `ถัดไป: ${rem.next}${rem.shuffle ? '' : ` · เหลือทั้งลิสต์ ${PSMedia.fmt(rem.left)}`}`;
-    else hint.textContent = 'เล่น/หยุดทั้งหมด P · ซิงก์ทุกจอ';
+    else if (hint.innerHTML !== hint.dataset.html) hint.innerHTML = hint.dataset.html; // ไอคอนเป็นค่าคงที่ใน HTML
     if (!mediaRows.size) return;
     const ref = state.program;
     for (const [vid, r] of mediaRows) {
@@ -574,6 +575,7 @@
     const badge = $('#tabOutCount');
     badge.hidden = !n;
     badge.textContent = n;
+    if (conn.classList.contains('ok')) connText.textContent = n ? `เชื่อมต่อแล้ว · ${n} จอ` : 'เชื่อมต่อแล้ว';
     if (!state) return;
     const wrap = $('#outputs');
     for (const [name, o] of Object.entries(state.outputs)) {
@@ -599,7 +601,7 @@
       const act = e.target.closest('[data-act]')?.dataset.act;
       const o = state.outputs[name];
       if (!act || !o) return;
-      if (act === 'blackout' || act === 'freeze' || act === 'testPattern') patch({ [act]: !o[act] });
+      if (act === 'blackout' || act === 'freeze' || act === 'testPattern' || act === 'audio') patch({ [act]: !o[act] });
       if (act === 'identify') cmd('identify', { name });
       if (act === 'copy') {
         const url = $('.url', card).value;
@@ -656,6 +658,7 @@
     else if (o.testPattern) { badge.classList.add('on', 'test'); badge.textContent = 'TEST'; }
     else if (o.freeze) { badge.classList.add('on', 'freeze'); badge.textContent = 'FREEZE'; }
 
+    $('[data-act=audio]', card).setAttribute('aria-checked', String(!!o.audio));
     for (const act of ['blackout', 'freeze', 'testPattern']) {
       $(`[data-act=${act}]`, card).classList.toggle('on', !!o[act]);
     }
@@ -768,6 +771,10 @@
   // ---------- Clock ----------
   const clock = $('#clock');
   setInterval(() => { clock.textContent = new Date().toLocaleTimeString('th-TH', { hour12: false }); }, 250);
+  setInterval(() => {
+    const e = PSMedia.syncError();
+    $('#syncInfo').textContent = e === null ? '' : `ซิงก์ ±${e} ms`;
+  }, 1000);
 
   // ---------- Server info ----------
   // ถ้าเปิดหน้าควบคุมผ่าน localhost ให้ลิงก์ output ใช้ IP ใน LAN เพื่อให้เครื่องอื่นเปิดได้
