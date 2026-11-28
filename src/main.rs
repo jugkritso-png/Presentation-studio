@@ -192,6 +192,14 @@ impl App {
         self.cfg.pres_dir.join(id).join("meta.json")
     }
 
+    fn save_meta_bg(self: &Arc<Self>, pid: &str) {
+        let meta = self.studio.lock().unwrap().library.get(pid).cloned();
+        if let Some(meta) = meta {
+            let app = self.clone();
+            tokio::spawn(async move { app.save_meta(&meta).await });
+        }
+    }
+
     async fn save_meta(&self, meta: &Meta) {
         if let Ok(json) = serde_json::to_vec_pretty(meta) {
             let _ = tokio::fs::write(self.meta_path(&meta.id), json).await;
@@ -507,6 +515,7 @@ async fn api_upload(
             convert_ms: None,
             videos: vec![],
             warnings: vec![],
+            playlist: None,
         };
         app.studio.lock().unwrap().library.insert(id.clone(), meta.clone());
         app.save_meta(&meta).await;
@@ -565,6 +574,63 @@ async fn process_presentation(app: Shared, id: String, source: PathBuf) {
 }
 
 #[derive(Deserialize)]
+struct NewPlaylist {
+    name: Option<String>,
+    #[serde(default)]
+    items: Vec<String>,
+}
+
+async fn api_create_playlist(
+    State(app): State<Shared>,
+    Query(q): Query<KeyQuery>,
+    headers: HeaderMap,
+    Json(body): Json<NewPlaylist>,
+) -> Response {
+    if let Some(deny) = app.require(&headers, &q, Access::Admin) {
+        return deny;
+    }
+    let id = rand_hex(6);
+    if tokio::fs::create_dir_all(app.cfg.pres_dir.join(&id)).await.is_err() {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "สร้างโฟลเดอร์ไม่สำเร็จ");
+    }
+    let name: String = body.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or("Playlist ใหม่").chars().take(200).collect();
+    let meta = {
+        let mut studio = app.studio.lock().unwrap();
+        let items: Vec<model::PlaylistItem> = body
+            .items
+            .iter()
+            .filter(|p| studio.library.get(*p).is_some_and(|m| m.playlist.is_none() && m.is_ready() && m.pages >= 1))
+            .take(500)
+            .map(|p| model::PlaylistItem { pid: p.clone() })
+            .collect();
+        let meta = Meta {
+            id: id.clone(),
+            name: name.clone(),
+            original_name: name,
+            kind: "playlist".into(),
+            size: 0,
+            status: "ready".into(),
+            pages: items.len() as u32,
+            created_at: now_ms(),
+            error: None,
+            width: 0,
+            height: 0,
+            slide_ext: None,
+            thumb_ext: None,
+            convert_ms: None,
+            videos: vec![],
+            warnings: vec![],
+            playlist: Some(model::PlaylistDef { items, ..Default::default() }),
+        };
+        studio.library.insert(id.clone(), meta.clone());
+        meta
+    };
+    app.save_meta(&meta).await;
+    app.broadcast_library();
+    Json(json!(meta)).into_response()
+}
+
+#[derive(Deserialize)]
 struct RenameBody {
     name: Option<String>,
 }
@@ -606,8 +672,17 @@ async fn api_delete(
         if studio.library.remove(&id).is_none() {
             return StatusCode::NOT_FOUND.into_response();
         }
-        studio.forget(&id)
+        let changed_playlists = studio.remove_from_playlists(&id);
+        let changed = studio.forget(&id) || !changed_playlists.is_empty();
+        if changed {
+            studio.sync_media(now_ms() as i64);
+        }
+        (changed, changed_playlists)
     };
+    let (changed, changed_playlists) = changed;
+    for pid in &changed_playlists {
+        app.save_meta_bg(pid);
+    }
     // id มาจากคลังเท่านั้น จึงไม่มี path traversal
     let _ = tokio::fs::remove_dir_all(app.cfg.pres_dir.join(&id)).await;
     app.broadcast_library();
@@ -764,12 +839,14 @@ fn on_ws_message(app: &Shared, key: u64, text: &str) {
             match outcome {
                 CmdOutcome::Nothing => {}
                 CmdOutcome::LibraryChanged(pid) => {
-                    let meta = app.studio.lock().unwrap().library.get(&pid).cloned();
-                    if let Some(meta) = meta {
-                        let app2 = app.clone();
-                        tokio::spawn(async move { app2.save_meta(&meta).await });
-                    }
+                    app.save_meta_bg(&pid);
                     app.broadcast_library();
+                }
+                CmdOutcome::LibraryAndState(pid) => {
+                    app.save_meta_bg(&pid);
+                    app.broadcast_library();
+                    app.persist();
+                    app.broadcast_state();
                 }
                 CmdOutcome::StateChanged => {
                     app.persist();
@@ -835,6 +912,22 @@ async fn main() {
         });
     }
 
+    // ตัวจับเวลา Playlist: คลิปจบแล้วไปคลิปถัดไป / หยุดรอ / ตัดดำ
+    {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let mut iv = tokio::time::interval(Duration::from_millis(100));
+            loop {
+                iv.tick().await;
+                let changed = app.studio.lock().unwrap().tick(now_ms() as i64);
+                if changed {
+                    app.persist();
+                    app.broadcast_state();
+                }
+            }
+        });
+    }
+
     let upload_limit = app.cfg.max_upload_bytes;
     let router = Router::new()
         .route("/", get(control_page))
@@ -850,6 +943,7 @@ async fn main() {
             get(api_list).post(api_upload).layer(DefaultBodyLimit::max(upload_limit)),
         )
         .route("/api/presentations/{id}", patch(api_rename).delete(api_delete))
+        .route("/api/playlists", post(api_create_playlist))
         .route("/ws", get(ws_upgrade))
         .layer(middleware::from_fn(security))
         .with_state(app.clone());

@@ -30,6 +30,24 @@ window.PSMedia = (() => {
     if (!startClockSync.timer) startClockSync.timer = setInterval(ping, 30000);
   }
 
+  // ---------- Playlist: หน้าที่ N ของ Playlist = คลิปที่ N (รายการต้นทางหน้าที่ 1) ----------
+  function resolve(library, ref) {
+    const p = ref && library.get(ref.pid);
+    if (!p) return null;
+    if (p.playlist) {
+      const item = p.playlist.items[ref.slide - 1];
+      const src = item && library.get(item.pid);
+      return src && src.status === 'ready' ? { p: src, slide: 1 } : null;
+    }
+    return p.status === 'ready' ? { p, slide: ref.slide } : null;
+  }
+
+  /** ความยาวของรายการต้นทาง (วิดีโอ = ความยาวคลิป, ภาพนิ่ง = imageSeconds) */
+  function itemDuration(src, def) {
+    const v = (src.videos || []).find((x) => x.slide === 1);
+    return v ? (v.duration || 0) : (def ? def.imageSeconds || 10 : 0);
+  }
+
   // ---------- วิดีโอบนสไลด์ ----------
   const videosOn = (p, slide) => ((p && p.videos) || []).filter((v) => v.slide === slide);
 
@@ -155,5 +173,5 @@ window.PSMedia = (() => {
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
-  return { serverNow, onTime, startClockSync, videosOn, buildVideos, playStateFor, position, sync, unlockAudio, stop, fitBox, fmt };
+  return { resolve, itemDuration, serverNow, onTime, startClockSync, videosOn, buildVideos, playStateFor, position, sync, unlockAudio, stop, fitBox, fmt };
 })();

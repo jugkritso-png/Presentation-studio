@@ -194,3 +194,20 @@ body.dragging .drop { border-color: var(--accent); color: var(--text); backgroun
 .mstate.paused { background: var(--panel); color: var(--muted); border: 1px solid var(--line); }
 #btnVideoFirst[aria-pressed="true"] { border-color: var(--accent); color: #8fb8ff; background: rgba(61,139,253,.12); }
 .lib-meta .warn { color: var(--warn); }
+
+/* ---------- Playlist ---------- */
+.head-actions { display: flex; gap: 6px; }
+.pl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.pl-bar[hidden] { display: none; }
+.pl-bar select { height: 34px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 0 8px; font: inherit; font-size: 12px; }
+.pl-bar select:disabled { opacity: .45; }
+.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); }
+.seg button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.seg button.on { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent); }
+.seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.thumb .clipname { position: absolute; left: 0; right: 0; top: 0; padding: 3px 6px; background: linear-gradient(rgba(0,0,0,.75), rgba(0,0,0,0)); color: #fff; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thumb .clip-del { position: absolute; right: 4px; bottom: 4px; width: 24px; height: 24px; border: 0; border-radius: 4px; background: rgba(0,0,0,.75); color: #fff; cursor: pointer; opacity: 0; }
+.thumb:hover .clip-del, .thumb .clip-del:focus-visible { opacity: 1; }
+.thumb.dropping { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.lib-item[draggable="true"] { cursor: grab; }
+.library .panel-head h2 { white-space: nowrap; }

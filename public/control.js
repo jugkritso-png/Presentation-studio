@@ -20,8 +20,17 @@
   const thumbUrl = (p, n) => `/media/${p.id}/thumb-${n}${p.thumbExt || '.jpg'}`;
   const refLabel = (ref) => {
     const p = ref && library.get(ref.pid);
-    return p ? `${p.name} · ${ref.slide}/${p.pages}` : '—';
+    if (!p) return '—';
+    if (p.playlist) {
+      const r = PSMedia.resolve(library, ref);
+      return `${p.name} · คลิป ${ref.slide}/${p.pages}${r ? ' · ' + r.p.name : ''}`;
+    }
+    return `${p.name} · ${ref.slide}/${p.pages}`;
   };
+  // ภาพของหน้าใดก็ได้ (รวมหน้าใน Playlist)
+  const refSlideUrl = (ref) => { const r = PSMedia.resolve(library, ref); return r ? slideUrl(r.p, r.slide) : ''; };
+  const refThumbUrl = (ref) => { const r = PSMedia.resolve(library, ref); return r ? thumbUrl(r.p, r.slide) : ''; };
+  const playlistBlack = () => !!(state && state.playlist && state.playlist.black && state.program && state.playlist.pid === state.program.pid);
   const sameRef = (a, b) => a && b && a.pid === b.pid && a.slide === b.slide;
   const fmtSize = (b) => b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.round(b / 1e3) + ' KB';
   function toast(text) {
@@ -36,6 +45,7 @@
       if (k === 'class') e.className = v;
       else if (k === 'style') e.setAttribute('style', v);
       else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (k.includes('-') || k === 'role') e.setAttribute(k, v);
       else e[k] = v;
     }
     e.append(...children.filter((c) => c != null));
@@ -91,9 +101,8 @@
   }
 
   function setScreen(screen, img, ref) {
-    const p = ref && library.get(ref.pid);
-    if (p && p.status === 'ready') {
-      const src = slideUrl(p, ref.slide);
+    const src = refSlideUrl(ref);
+    if (src) {
       if (img.getAttribute('src') !== src) img.src = src;
       screen.classList.add('has');
     } else {
@@ -107,7 +116,7 @@
     setScreen($('#pvImg').parentElement, $('#pvImg'), state.preview);
     setScreen($('#pgmImg').parentElement, $('#pgmImg'), state.program);
     $('#pvInfo').textContent = refLabel(state.preview);
-    $('#pgmInfo').textContent = refLabel(state.program);
+    $('#pgmInfo').textContent = refLabel(state.program) + (playlistBlack() ? ' · ตัดดำ (กดถัดไป)' : '');
     const p = state.program && library.get(state.program.pid);
     $('#btnPrev').disabled = !p || state.program.slide <= 1;
     $('#btnFirst').disabled = !p;
@@ -121,18 +130,18 @@
   let pgm = { key: '', videos: [], ref: null };
   function fitPgmBox() {
     const screen = $('#pgmScreen'), img = $('#pgmImg');
-    const p = pgm.ref && library.get(pgm.ref.pid);
+    const p = pgm.res && pgm.res.p;
     const aspect = (p && p.width && p.height) ? p.width / p.height : (img.naturalWidth / img.naturalHeight) || 16 / 9;
     PSMedia.fitBox($('#pgmBox'), screen.clientWidth, screen.clientHeight, aspect, 'contain');
   }
   function updatePgmVideos() {
     const ref = state && state.program;
-    const p = ref && library.get(ref.pid);
-    const sig = p ? `${ref.pid}:${ref.slide}:${(p.videos || []).length}` : '';
+    const r = PSMedia.resolve(library, ref);
+    const sig = r ? `${ref.pid}:${ref.slide}:${r.p.id}:${(r.p.videos || []).length}` : '';
     if (sig === pgm.key) return;
     PSMedia.stop(pgm.videos);
     $('#pgmBox').replaceChildren();
-    pgm = { key: sig, ref, videos: p ? PSMedia.buildVideos($('#pgmBox'), p, ref.slide) : [] };
+    pgm = { key: sig, ref, res: r, videos: r ? PSMedia.buildVideos($('#pgmBox'), r.p, r.slide) : [] };
     fitPgmBox();
   }
   new ResizeObserver(fitPgmBox).observe($('#pgmScreen'));
@@ -164,17 +173,21 @@
   function renderMedia() {
     const panel = $('#mediaPanel');
     const ref = state && state.program;
-    const p = ref && library.get(ref.pid);
-    const vids = p ? PSMedia.videosOn(p, ref.slide) : [];
-    panel.hidden = !vids.length;
-    if (!vids.length) { mediaSig = ''; mediaRows.clear(); return; }
-    const sig = JSON.stringify([ref.pid, ref.slide, vids]);
+    const r = PSMedia.resolve(library, ref);
+    const p = r && r.p;
+    const vids = r ? PSMedia.videosOn(r.p, r.slide) : [];
+    const pl = ref && library.get(ref.pid);
+    const isPlaylist = !!(pl && pl.playlist);
+    panel.hidden = !vids.length && !isPlaylist;
+    if (panel.hidden) { mediaSig = ''; mediaRows.clear(); return; }
+    const sig = JSON.stringify([ref.pid, ref.slide, p && p.id, vids]);
     if (sig !== mediaSig) {
       mediaSig = sig;
       mediaRows.clear();
-      $('#mediaTitle').textContent = `วิดีโอ · สไลด์ ${ref.slide}`;
-      $('#mediaRows').replaceChildren(...vids.map((v) => {
-        const prop = (k) => () => cmd('videoProps', { pid: p.id, vid: v.id, [k]: !v[k] });
+      $('#mediaTitle').textContent = isPlaylist ? `Playlist · ${pl.name} · คลิป ${ref.slide}/${pl.pages}` : `วิดีโอ · สไลด์ ${ref.slide}`;
+      if (!vids.length) $('#mediaRows').replaceChildren(el('div', { class: 'hint', style: 'padding:4px 2px' }, `ภาพนิ่ง · แสดง ${pl.playlist.imageSeconds || 10} วินาที`));
+      else $('#mediaRows').replaceChildren(...vids.map((v) => {
+        const prop = (k) => () => cmd('videoProps', { pid: p.id, vid: v.id, [k]: !v[k] }); // แก้ที่รายการต้นทาง
         const playBtn = iconBtn('play', 'เล่น/หยุด', ICON.play, () => cmd('media', { op: 'toggle', vid: v.id }));
         const fill = el('i');
         const track = el('div', { class: 'mtrack', title: 'คลิกเพื่อเลื่อนตำแหน่ง', onclick: (e) => {
@@ -199,8 +212,38 @@
     }
     tickMedia();
   }
+  // เวลาที่เหลือของ Playlist (คลิปปัจจุบัน + คลิปที่เหลือ เมื่อไม่สุ่ม)
+  function playlistRemaining() {
+    const ref = state && state.program;
+    const pl = ref && library.get(ref.pid);
+    if (!pl || !pl.playlist) return null;
+    const def = pl.playlist;
+    let total = 0;
+    for (let i = ref.slide; i < def.items.length; i++) {
+      const src = library.get(def.items[i].pid);
+      if (src) total += PSMedia.itemDuration(src, def);
+    }
+    const r = PSMedia.resolve(library, ref);
+    const v = r && (r.p.videos || []).find((x) => x.slide === 1);
+    let cur = 0;
+    if (v) {
+      const ps = PSMedia.playStateFor(state, ref.pid, ref.slide, v.id);
+      const d = durationOf(v);
+      cur = d ? Math.max(0, d - Math.min(d, ps ? PSMedia.position(ps) : 0)) : 0;
+    } else if (state.playlist) {
+      cur = Math.max(0, (def.imageSeconds || 10) - (PSMedia.serverNow() - state.playlist.itemStarted) / 1000);
+    }
+    const nextItem = def.shuffle ? null : (def.items[ref.slide] || (def.loop ? def.items[0] : null));
+    const next = nextItem && library.get(nextItem.pid);
+    return { left: cur + (def.shuffle ? 0 : total), next: next ? next.name : (def.shuffle ? 'สุ่ม' : 'จบลิสต์'), shuffle: def.shuffle };
+  }
   function tickMedia() {
-    if (!mediaRows.size || !state) return;
+    if (!state) return;
+    const rem = playlistRemaining();
+    const hint = $('#mediaPanel .hint');
+    if (rem) hint.textContent = `ถัดไป: ${rem.next}${rem.shuffle ? '' : ` · เหลือทั้งลิสต์ ${PSMedia.fmt(rem.left)}`}`;
+    else hint.textContent = 'เล่น/หยุดทั้งหมด P · ซิงก์ทุกจอ';
+    if (!mediaRows.size) return;
     const ref = state.program;
     for (const [vid, r] of mediaRows) {
       const ps = PSMedia.playStateFor(state, ref.pid, ref.slide, vid);
@@ -222,7 +265,7 @@
   setInterval(() => {
     tickMedia();
     if (state) for (const v of pgm.videos) {
-      PSMedia.sync(v, PSMedia.playStateFor(state, pgm.ref.pid, pgm.ref.slide, v._info.id), { audio: false });
+      PSMedia.sync(v, playlistBlack() ? null : PSMedia.playStateFor(state, pgm.ref.pid, pgm.ref.slide, v._info.id), { audio: false });
     }
   }, 250);
   $('#btnVideoFirst').onclick = () => cmd('settings', { nextPlaysVideo: !(state && state.settings && state.settings.nextPlaysVideo) });
@@ -236,17 +279,23 @@
       let meta;
       if (p.status === 'processing') meta = el('span', {}, el('span', { class: 'spin' }), ' กำลังแปลงไฟล์…');
       else if (p.status === 'error') meta = el('span', { class: 'err', title: p.error }, '✘ ' + (p.error || 'ผิดพลาด'));
-      else {
+      else if (p.playlist) {
+        const total = p.playlist.items.reduce((a, it) => { const src = library.get(it.pid); return a + (src ? PSMedia.itemDuration(src, p.playlist) : 0); }, 0);
+        meta = el('span', {}, `${p.pages} คลิป · ${PSMedia.fmt(total)}`);
+      } else {
         const nv = (p.videos || []).length;
         meta = el('span', {}, `${p.pages} หน้า${nv ? ` · วิดีโอ ${nv}` : ''} · ${fmtSize(p.size || 0)}`,
           (p.warnings || []).length ? el('span', { class: 'warn', title: p.warnings.join('\n') }, ' ⚠') : null);
       }
       const thumb = el('div', { class: 'lib-thumb' });
-      if (p.status === 'ready') thumb.style.backgroundImage = `url("${thumbUrl(p, 1)}")`;
-      else thumb.textContent = p.type.toUpperCase();
+      const t1 = p.playlist ? (p.pages ? refThumbUrl({ pid: p.id, slide: 1 }) : '') : (p.status === 'ready' ? thumbUrl(p, 1) : '');
+      if (t1) thumb.style.backgroundImage = `url("${t1}")`;
+      else thumb.textContent = p.playlist ? '▶≡' : p.type.toUpperCase();
       return el('li', {
         class: `lib-item${p.id === browseId ? ' active' : ''}${onAir ? ' onair' : ''}`,
         title: p.originalName,
+        draggable: !p.playlist && p.status === 'ready',
+        ondragstart: (e) => { e.dataTransfer.setData('application/x-ps-pid', p.id); e.dataTransfer.effectAllowed = 'copy'; },
         onclick: () => { browseId = p.id; safeSet('ps.browse', p.id); renderLibrary(); renderThumbs(); },
         ondblclick: () => rename(p),
       },
@@ -269,14 +318,18 @@
       thumbsFor = '';
       return;
     }
-    $('#browseTitle').textContent = `${p.name} (${p.pages || 0} หน้า)`;
+    $('#browseTitle').textContent = p.playlist ? `${p.name} (Playlist · ${p.pages || 0} คลิป)` : `${p.name} (${p.pages || 0} หน้า)`;
+    renderPlaylistBar(p);
     if (p.status !== 'ready') {
       box.replaceChildren(el('div', { class: 'placeholder' }, p.status === 'error' ? `แปลงไฟล์ไม่สำเร็จ: ${p.error}` : 'กำลังแปลงไฟล์ กรุณารอสักครู่…'));
       thumbsFor = '';
       return;
     }
-    const key = `${p.id}:${p.pages}:${(p.videos || []).length}`;
-    if (thumbsFor !== key) {
+    const key = `${p.id}:${p.pages}:${(p.videos || []).length}:${p.playlist ? JSON.stringify(p.playlist.items) : ''}`;
+    if (p.playlist && thumbsFor !== key) {
+      thumbsFor = key;
+      box.replaceChildren(...playlistThumbs(p));
+    } else if (thumbsFor !== key) {
       thumbsFor = key;
       const frag = [];
       for (let n = 1; n <= p.pages; n++) {
@@ -297,6 +350,107 @@
     const live = $('.thumb.pgm', box);
     if (live && document.activeElement?.tagName !== 'INPUT') live.scrollIntoView({ block: 'nearest' });
   }
+
+  // ---------- Playlist editor ----------
+  const PL_ICON = {
+    continue: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5l7 7-7 7z"/><path d="M13 5l7 7-7 7z"/></svg>',
+    cue: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l8 7-8 7z"/><path d="M17 5v14"/></svg>',
+    black: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="currentColor"/></svg>',
+    shuffle: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>',
+  };
+  const plUpdate = (p, patch) => cmd('playlistUpdate', { pid: p.id, ...patch });
+  const plItems = (p) => p.playlist.items.map((i) => i.pid);
+
+  function renderPlaylistBar(p) {
+    const bar = $('#plBar');
+    bar.hidden = !p.playlist;
+    if (!p.playlist) return;
+    const def = p.playlist;
+    const sig = JSON.stringify([p.id, def.endMode, def.loop, def.shuffle, def.afterEnd, [...library.keys()].length]);
+    if (bar._sig === sig) return;
+    bar._sig = sig;
+    const modes = [['continue', 'ต่อเนื่อง', 'จบคลิปแล้วเล่นคลิปถัดไปทันที'], ['cue', 'หยุดรอ', 'จบคลิปแล้วค้างเฟรมสุดท้าย รอกดถัดไป'], ['black', 'ตัดดำ', 'จบคลิปแล้วจอดำ รอกดถัดไป']];
+    const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'เมื่อจบแต่ละคลิป' }, ...modes.map(([m, label, tip]) => {
+      const b = el('button', { type: 'button', class: def.endMode === m ? 'on' : '', title: tip, onclick: () => plUpdate(p, { endMode: m }) });
+      b.setAttribute('aria-pressed', String(def.endMode === m));
+      b.innerHTML = PL_ICON[m];
+      b.append(label);
+      return b;
+    }));
+    const after = el('select', { title: 'เมื่อจบคลิปสุดท้าย (ไม่วนซ้ำ)', onchange: (e) => plUpdate(p, { afterEnd: e.target.value }) },
+      el('option', { value: 'hold' }, 'จบลิสต์: ค้างคลิปสุดท้าย'),
+      el('option', { value: 'return' }, 'จบลิสต์: กลับสไลด์ก่อนหน้า'));
+    after.value = def.afterEnd;
+    after.disabled = def.loop;
+    const videos = [...library.values()].filter((x) => !x.playlist && x.status === 'ready' && x.pages >= 1 && ((x.videos || []).length || /^(png|jpg|jpeg|webp)$/.test(x.type)));
+    const pick = el('select', { 'aria-label': 'เลือกคลิปที่จะเพิ่ม' }, el('option', { value: '' }, 'เพิ่มคลิป…'),
+      ...videos.map((x) => el('option', { value: x.id }, x.name)));
+    pick.onchange = () => { if (pick.value) plUpdate(p, { items: [...plItems(p), pick.value] }); pick.value = ''; };
+    const addAll = el('button', { type: 'button', class: 'btn small', title: 'เพิ่มวิดีโอทุกไฟล์ในคลังที่ยังไม่อยู่ในลิสต์',
+      onclick: () => plUpdate(p, { items: [...plItems(p), ...videos.filter((x) => (x.videos || []).length && !plItems(p).includes(x.id)).map((x) => x.id)] }) }, 'เพิ่มวิดีโอทั้งหมด');
+    bar.replaceChildren(seg,
+      iconBtn(def.loop ? 'on' : '', 'วนทั้งลิสต์', ICON.loop, () => plUpdate(p, { loop: !def.loop })),
+      iconBtn(def.shuffle ? 'on' : '', 'สุ่มลำดับ', PL_ICON.shuffle, () => plUpdate(p, { shuffle: !def.shuffle })),
+      after, el('div', { style: 'flex:1' }), pick, addAll);
+  }
+
+  let dragFrom = -1;
+  function playlistThumbs(p) {
+    const def = p.playlist;
+    if (!def.items.length) {
+      return [el('div', { class: 'placeholder' }, 'ยังไม่มีคลิป — ลากไฟล์วิดีโอจากคลังมาวางที่นี่ หรือเลือก "เพิ่มคลิป…" ด้านบน')];
+    }
+    return def.items.map((it, i) => {
+      const n = i + 1;
+      const src = library.get(it.pid);
+      const dur = src ? PSMedia.itemDuration(src, def) : 0;
+      const t = el('div', {
+        class: 'thumb', draggable: true,
+        title: src ? src.name : 'ไม่พบไฟล์',
+        onclick: () => (directMode.checked ? cmd('goto', { pid: p.id, slide: n }) : cmd('cue', { pid: p.id, slide: n })),
+        ondblclick: () => cmd('goto', { pid: p.id, slide: n }),
+        ondragstart: (e) => { dragFrom = i; e.dataTransfer.setData('application/x-ps-index', String(i)); e.dataTransfer.effectAllowed = 'move'; },
+        ondragend: () => { dragFrom = -1; },
+        ondragover: (e) => { e.preventDefault(); t.classList.add('dropping'); },
+        ondragleave: () => t.classList.remove('dropping'),
+        ondrop: (e) => {
+          e.preventDefault(); e.stopPropagation(); t.classList.remove('dropping');
+          const items = plItems(p);
+          const newPid = e.dataTransfer.getData('application/x-ps-pid');
+          if (newPid) items.splice(i, 0, newPid);
+          else if (dragFrom >= 0 && dragFrom !== i) { const [m] = items.splice(dragFrom, 1); items.splice(i, 0, m); }
+          else return;
+          plUpdate(p, { items });
+        },
+      },
+      el('img', { src: src ? thumbUrl(src, 1) : '', loading: 'lazy', alt: src ? src.name : '' }),
+      el('span', { class: 'num' }, String(n)),
+      el('span', { class: 'clipname' }, `${src ? src.name : '?'} · ${PSMedia.fmt(dur)}`),
+      el('button', { class: 'clip-del', type: 'button', title: 'เอาออกจาก Playlist', 'aria-label': 'เอาออกจาก Playlist',
+        onclick: (e) => { e.stopPropagation(); const items = plItems(p); items.splice(i, 1); plUpdate(p, { items }); } }, '✕'));
+      return t;
+    });
+  }
+  // วางรายการจากคลังลงพื้นที่ว่างของ Playlist = ต่อท้าย
+  $('#thumbs').addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('application/x-ps-pid')) e.preventDefault(); });
+  $('#thumbs').addEventListener('drop', (e) => {
+    const pid = e.dataTransfer.getData('application/x-ps-pid');
+    const p = browseId && library.get(browseId);
+    if (!pid || !p || !p.playlist) return;
+    e.preventDefault(); e.stopPropagation();
+    plUpdate(p, { items: [...plItems(p), pid] });
+  });
+
+  async function createPlaylist() {
+    const name = prompt('ชื่อ Playlist', 'Playlist ใหม่');
+    if (name === null) return;
+    try {
+      const meta = await api('POST', '/api/playlists', { name });
+      browseId = meta.id; safeSet('ps.browse', meta.id);
+      renderLibrary(); renderThumbs();
+    } catch (e) { toast('สร้าง Playlist ไม่สำเร็จ: ' + e.message); }
+  }
+  $('#btnNewPlaylist').onclick = createPlaylist;
 
   // ---------- Outputs ----------
   function renderOutputs() {
@@ -370,9 +524,8 @@
     // มอนิเตอร์แสดงสิ่งที่ output นี้กำลังออกจริง
     const ref = o.freeze ? o.frozen : state.program;
     const mon = $('.out-mon', card), img = $('img', mon);
-    const p = ref && library.get(ref.pid);
-    if (p && p.status === 'ready' && !o.blackout) {
-      const src = thumbUrl(p, ref.slide);
+    const src = refThumbUrl(ref);
+    if (src && !o.blackout && !(playlistBlack() && !o.freeze)) {
       if (img.getAttribute('src') !== src) img.src = src;
       mon.classList.add('has');
     } else mon.classList.remove('has');

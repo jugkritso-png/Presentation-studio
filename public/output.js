@@ -119,10 +119,8 @@
 
   // ---------- การแสดงสไลด์ ----------
   function srcFor(ref) {
-    if (!ref) return '';
-    const p = library.get(ref.pid);
-    if (!p || p.status !== 'ready') return '';
-    return `/media/${p.id}/slide-${ref.slide}${p.slideExt || '.png'}`;
+    const r = PSMedia.resolve(library, ref);
+    return r ? `/media/${r.p.id}/slide-${r.slide}${r.p.slideExt || '.png'}` : '';
   }
 
   function preload(ref) {
@@ -141,12 +139,12 @@
 
   function show(ref) {
     const src = srcFor(ref);
-    const key = src ? `${ref.pid}:${ref.slide}` : '';
+    const res = PSMedia.resolve(library, ref);
+    const key = src ? `${ref.pid}:${ref.slide}:${res.p.id}` : '';
     wantedKey = key;
     if (current && current.key === key) return;
     if (!key) { retire(current); current = null; return; }
 
-    const p = library.get(ref.pid);
     const el = document.createElement('div');
     el.className = 'layer';
     el.style.transition = `opacity ${transitionMs()}ms ease`;
@@ -156,7 +154,7 @@
     img.alt = '';
     box.append(img);
     el.append(box);
-    const layer = { key, el, box, img, ref, videos: PSMedia.buildVideos(box, p, ref.slide) };
+    const layer = { key, el, box, img, ref, videos: PSMedia.buildVideos(box, res.p, res.slide) };
     area.append(el);
 
     img.onload = () => {
@@ -178,11 +176,17 @@
     img.src = src;
   }
 
+  // Playlist ตั้งให้ "ตัดดำ" หลังจบคลิป
+  function playlistBlack() {
+    const st = lastState;
+    return !!(st && st.playlist && st.playlist.black && st.program && st.playlist.pid === st.program.pid);
+  }
+
   // ---------- วิดีโอ ----------
   let audioBlocked = false;
   function syncMedia() {
     if (!current || !lastState) return;
-    const audio = settings.audio === true && !settings.blackout;
+    const audio = settings.audio === true && !settings.blackout && !playlistBlack();
     const volume = Math.max(0, Math.min(100, Number(settings.volume ?? 100))) / 100;
     for (const el of current.videos) {
       const ps = PSMedia.playStateFor(lastState, current.ref.pid, current.ref.slide, el._info.id);
@@ -210,7 +214,7 @@
     settings = { ...s, ...overrides };
     layout();
     const ref = settings.freeze ? settings.frozen : lastState.program;
-    const blackout = !!settings.blackout;
+    const blackout = !!settings.blackout || (!settings.freeze && playlistBlack());
     const transparent = String(settings.background).toLowerCase() === 'transparent';
     area.style.opacity = blackout ? '0' : '1';
     black.classList.toggle('on', blackout && !transparent);

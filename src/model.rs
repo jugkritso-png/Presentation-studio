@@ -61,6 +61,37 @@ pub struct Meta {
     pub videos: Vec<VideoInfo>,
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// มีค่าเมื่อรายการนี้เป็น Playlist (kind = "playlist")
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playlist: Option<PlaylistDef>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PlaylistItem {
+    pub pid: String,
+}
+
+/// การตั้งค่า Playlist: แต่ละ "หน้า" คือคลิปหนึ่งรายการจากคลัง
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlaylistDef {
+    pub items: Vec<PlaylistItem>,
+    /// เมื่อจบแต่ละคลิป: continue = เล่นคลิปถัดไป, cue = ค้างเฟรมสุดท้ายรอสั่ง, black = ตัดดำรอสั่ง
+    pub end_mode: String,
+    /// จบคลิปสุดท้ายแล้ววนกลับคลิปแรก
+    #[serde(rename = "loop")]
+    pub looped: bool,
+    pub shuffle: bool,
+    /// จบทั้งลิสต์ (ไม่วน): hold = ค้างคลิปสุดท้าย, return = กลับไปสไลด์ก่อนเริ่ม Playlist
+    pub after_end: String,
+    /// เวลาแสดงภาพนิ่งใน Playlist (วินาที)
+    pub image_seconds: f64,
+}
+
+impl Default for PlaylistDef {
+    fn default() -> Self {
+        Self { items: vec![], end_mode: "continue".into(), looped: false, shuffle: false, after_end: "hold".into(), image_seconds: 10.0 }
+    }
 }
 
 impl Meta {
@@ -183,6 +214,22 @@ pub struct StudioState {
     pub outputs: BTreeMap<String, OutputSettings>,
     pub media: Option<MediaState>,
     pub settings: Settings,
+    /// Playlist ที่กำลังอยู่บน Program
+    pub playlist: Option<PlaylistRun>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistRun {
+    pub pid: String,
+    /// Program ก่อนเริ่ม Playlist (ใช้กับ afterEnd = return)
+    pub return_ref: Option<SlideRef>,
+    /// ตัดดำหลังจบคลิป (end_mode = black)
+    pub black: bool,
+    /// คลิปที่จัดการตอนจบไปแล้ว (กันทำซ้ำ)
+    pub handled: Option<u32>,
+    /// เวลาเริ่มคลิปปัจจุบัน (ใช้กับภาพนิ่ง)
+    pub item_started: i64,
 }
 
 impl Default for StudioState {
@@ -191,7 +238,7 @@ impl Default for StudioState {
         for n in ["led", "stream"] {
             outputs.insert(n.to_string(), OutputSettings::for_name(n));
         }
-        Self { program: None, preview: None, outputs, media: None, settings: Settings::default() }
+        Self { program: None, preview: None, outputs, media: None, settings: Settings::default(), playlist: None }
     }
 }
 
@@ -207,6 +254,8 @@ pub enum CmdOutcome {
     StateChanged,
     /// ค่าวิดีโอใน presentation นี้เปลี่ยน → บันทึก meta + ส่งคลังใหม่
     LibraryChanged(String),
+    /// ทั้งคลังและสถานะเปลี่ยน (แก้ Playlist ที่อยู่บน Program)
+    LibraryAndState(String),
     Identify(Option<String>),
 }
 
@@ -266,8 +315,216 @@ impl Studio {
         changed
     }
 
+    /// หน้าของ Playlist → (รายการต้นทาง, หน้าที่ 1) / หน้าปกติ → ตัวเอง
+    pub fn resolve(&self, r: &SlideRef) -> Option<(&Meta, u32)> {
+        let p = self.library.get(&r.pid)?;
+        match &p.playlist {
+            Some(def) => {
+                let item = def.items.get((r.slide as usize).checked_sub(1)?)?;
+                Some((self.library.get(&item.pid)?, 1))
+            }
+            None => Some((p, r.slide)),
+        }
+    }
+
     fn videos_on(&self, r: &SlideRef) -> Vec<&VideoInfo> {
-        self.library.get(&r.pid).map(|p| p.videos.iter().filter(|v| v.slide == r.slide).collect()).unwrap_or_default()
+        self.resolve(r).map(|(p, slide)| p.videos.iter().filter(|v| v.slide == slide).collect()).unwrap_or_default()
+    }
+
+    fn playlist_def(&self, pid: &str) -> Option<&PlaylistDef> {
+        self.library.get(pid).and_then(|p| p.playlist.as_ref())
+    }
+
+    /// คลิปถัดไปของ Playlist (สุ่ม/วนตามการตั้งค่า) None = จบลิสต์
+    fn playlist_next(&self, r: &SlideRef) -> Option<u32> {
+        let def = self.playlist_def(&r.pid)?;
+        let n = def.items.len() as u32;
+        if n == 0 {
+            return None;
+        }
+        if def.shuffle && n > 1 {
+            let k = rand::random::<u32>() % (n - 1) + 1; // ไม่ซ้ำคลิปเดิม
+            return Some((r.slide - 1 + k) % n + 1);
+        }
+        if r.slide < n {
+            Some(r.slide + 1)
+        } else if def.looped {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
+    /// คืนรายการ Playlist ที่แก้ไขไป (ต้องบันทึก meta)
+    pub fn remove_from_playlists(&mut self, pid: &str) -> Vec<String> {
+        let affected: Vec<String> = self
+            .library
+            .values()
+            .filter(|p| p.playlist.as_ref().is_some_and(|d| d.items.iter().any(|i| i.pid == pid)))
+            .map(|p| p.id.clone())
+            .collect();
+        for pl in &affected {
+            let items: Vec<Value> = self.playlist_def(pl).map(|d| {
+                d.items.iter().filter(|i| i.pid != pid).map(|i| Value::String(i.pid.clone())).collect()
+            }).unwrap_or_default();
+            // ใช้ตัวแก้ Playlist ตัวเดียวกัน: คลิปที่ออกอากาศอยู่ตามไปถูกตำแหน่ง ถ้าเป็นคลิปที่ถูกลบจะล้าง Program
+            let on_air_deleted = self.state.program.as_ref().filter(|r| &r.pid == pl).is_some_and(|r| {
+                self.playlist_def(pl).and_then(|d| d.items.get(r.slide as usize - 1)).is_some_and(|i| i.pid == pid)
+            });
+            self.playlist_update(pl, &serde_json::json!({ "items": items }));
+            if on_air_deleted {
+                self.state.program = None;
+            }
+        }
+        affected
+    }
+
+    /// สถานะ Playlist ตาม Program ปัจจุบัน
+    fn sync_playlist(&mut self, prev_program: Option<SlideRef>, now: i64) {
+        let Some(r) = self.state.program.clone().filter(|r| self.playlist_def(&r.pid).is_some()) else {
+            self.state.playlist = None;
+            return;
+        };
+        match self.state.playlist.as_mut().filter(|run| run.pid == r.pid) {
+            Some(run) => {
+                if prev_program.as_ref() != Some(&r) {
+                    run.item_started = now;
+                    run.handled = None;
+                    run.black = false;
+                }
+            }
+            None => {
+                let return_ref = prev_program.filter(|p| p.pid != r.pid);
+                self.state.playlist = Some(PlaylistRun { pid: r.pid, return_ref, black: false, handled: None, item_started: now });
+            }
+        }
+    }
+
+    /// เรียกทุก ~100 ms: จัดการตอนคลิปใน Playlist เล่นจบ คืน true ถ้าสถานะเปลี่ยน
+    pub fn tick(&mut self, now: i64) -> bool {
+        let Some(r) = self.state.program.clone() else { return false };
+        let Some(def) = self.playlist_def(&r.pid).cloned() else { return false };
+        let Some(run) = self.state.playlist.clone() else { return false };
+        if run.handled == Some(r.slide) || run.black {
+            return false;
+        }
+        let Some((item, slide)) = self.resolve(&r) else { return false };
+        let end_at = match item.videos.iter().find(|v| v.slide == slide) {
+            Some(v) => {
+                let Some(ps) = self.state.media.as_ref().and_then(|m| m.videos.get(&v.id)) else { return false };
+                let Some(d) = v.duration else { return false };
+                if !ps.playing || v.looped {
+                    return false;
+                }
+                ps.base + (d * 1000.0) as i64
+            }
+            None => run.item_started + (def.image_seconds.max(1.0) * 1000.0) as i64,
+        };
+        if now < end_at {
+            return false;
+        }
+        if let Some(run) = self.state.playlist.as_mut() {
+            run.handled = Some(r.slide);
+        }
+        match def.end_mode.as_str() {
+            "cue" => true, // ค้างเฟรมสุดท้าย รอผู้ควบคุม
+            "black" => {
+                if let Some(run) = self.state.playlist.as_mut() {
+                    run.black = true;
+                }
+                true
+            }
+            _ => {
+                self.playlist_advance(&r, now);
+                true
+            }
+        }
+    }
+
+    fn playlist_advance(&mut self, r: &SlideRef, now: i64) {
+        let prev = self.state.program.clone();
+        match self.playlist_next(r) {
+            Some(next) => {
+                let nr = SlideRef { pid: r.pid.clone(), slide: next };
+                self.state.preview = self.playlist_next(&nr).map(|s| SlideRef { pid: r.pid.clone(), slide: s });
+                self.state.program = Some(nr);
+            }
+            None => {
+                // จบลิสต์
+                let ret = self.state.playlist.as_ref().and_then(|p| p.return_ref.clone());
+                let after = self.playlist_def(&r.pid).map(|d| d.after_end.clone()).unwrap_or_default();
+                match ret.filter(|x| after == "return" && self.is_valid_ref(x)) {
+                    Some(back) => {
+                        self.state.preview = self.next_of(&back);
+                        self.state.program = Some(back);
+                    }
+                    None => return, // ค้างคลิปสุดท้าย
+                }
+            }
+        }
+        self.sync_media(now);
+        self.sync_playlist(prev, now);
+    }
+
+    fn playlist_update(&mut self, pid: &str, msg: &Value) -> bool {
+        let valid_items: Option<Vec<PlaylistItem>> = msg.get("items").and_then(Value::as_array).map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.get("pid").and_then(Value::as_str).or_else(|| v.as_str()))
+                .filter(|id| *id != pid)
+                .filter(|id| self.library.get(*id).is_some_and(|m| m.playlist.is_none() && m.is_ready() && m.pages >= 1))
+                .take(500)
+                .map(|id| PlaylistItem { pid: id.to_string() })
+                .collect()
+        });
+        // ตำแหน่งที่ออกอากาศอยู่ ให้ตามคลิปเดิมไปเมื่อเรียงลำดับใหม่
+        let on_air_item = self
+            .state
+            .program
+            .as_ref()
+            .filter(|r| r.pid == pid)
+            .and_then(|r| self.playlist_def(pid).and_then(|d| d.items.get(r.slide as usize - 1)).map(|i| i.pid.clone()));
+        let Some(p) = self.library.get_mut(pid) else { return false };
+        let Some(def) = p.playlist.as_mut() else { return false };
+        if let Some(items) = valid_items {
+            def.items = items;
+            p.pages = def.items.len() as u32;
+        }
+        if let Some(m) = msg.get("endMode").and_then(Value::as_str).filter(|m| matches!(*m, "continue" | "cue" | "black")) {
+            def.end_mode = m.into();
+        }
+        if let Some(a) = msg.get("afterEnd").and_then(Value::as_str).filter(|a| matches!(*a, "hold" | "return")) {
+            def.after_end = a.into();
+        }
+        if let Some(b) = msg.get("loop").and_then(Value::as_bool) { def.looped = b }
+        if let Some(b) = msg.get("shuffle").and_then(Value::as_bool) { def.shuffle = b }
+        if let Some(n) = msg.get("imageSeconds").and_then(Value::as_f64).filter(|f| f.is_finite()) { def.image_seconds = n.clamp(1.0, 3600.0) }
+        if let Some(n) = msg.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()) {
+            p.name = n.chars().take(200).collect();
+        }
+        let items = def.items.clone();
+        let pages = p.pages;
+        // ปรับ Program/Preview ให้ยังชี้คลิปเดิม
+        if let (Some(item), Some(r)) = (on_air_item, self.state.program.as_mut().filter(|r| r.pid == pid)) {
+            let old = r.slide;
+            match items.iter().position(|i| i.pid == item) {
+                Some(idx) => r.slide = idx as u32 + 1,
+                None => r.slide = r.slide.min(pages.max(1)),
+            }
+            // คลิปเดิมแค่ย้ายตำแหน่ง: ให้เล่นต่อ ไม่เริ่มใหม่
+            let new = r.slide;
+            if let Some(m) = self.state.media.as_mut().filter(|m| m.pid == pid && m.slide == old) {
+                m.slide = new;
+            }
+            if let Some(run) = self.state.playlist.as_mut().filter(|run| run.pid == pid && run.handled == Some(old)) {
+                run.handled = Some(new);
+            }
+        }
+        for r in [&mut self.state.program, &mut self.state.preview] {
+            if r.as_ref().is_some_and(|x| x.pid == pid && (pages == 0 || x.slide > pages)) {
+                *r = None;
+            }
+        }
+        true
     }
 
     /// เมื่อ Program เปลี่ยนสไลด์ เริ่มสถานะวิดีโอของสไลด์ใหม่ (เล่นอัตโนมัติถ้าตั้งไว้)
@@ -353,9 +610,17 @@ impl Studio {
     }
 
     pub fn handle_command(&mut self, msg: &Value, now: i64) -> CmdOutcome {
+        let prev = self.state.program.clone();
         let outcome = self.handle_command_inner(msg, now);
-        if matches!(outcome, CmdOutcome::StateChanged) {
+        if matches!(outcome, CmdOutcome::StateChanged | CmdOutcome::LibraryAndState(_)) {
+            if self.state.program.as_ref() != prev.as_ref() {
+                // สไลด์เปลี่ยน → สถานะวิดีโอเริ่มใหม่ แม้จะเป็นหน้าเดิมของรายการอื่นที่ resolve ซ้ำ
+                if self.state.media.as_ref().is_some_and(|m| Some((&m.pid, m.slide)) != self.state.program.as_ref().map(|r| (&r.pid, r.slide))) {
+                    self.state.media = None;
+                }
+            }
             self.sync_media(now);
+            self.sync_playlist(prev, now);
         }
         outcome
     }
@@ -377,10 +642,34 @@ impl Studio {
             }
             "goto" => {
                 let Some(r) = self.clamp_ref(pid, slide) else { return CmdOutcome::Nothing };
+                // กดคลิปที่ออกอากาศอยู่ใน Playlist ซ้ำ = เล่นคลิปนั้นใหม่
+                if self.state.program.as_ref() == Some(&r) && self.playlist_def(pid).is_some() {
+                    self.state.media = None;
+                    if let Some(run) = self.state.playlist.as_mut() {
+                        run.black = false;
+                        run.handled = None;
+                        run.item_started = now;
+                    }
+                }
                 self.state.preview = self.next_of(&r);
                 self.state.program = Some(r);
             }
             "next" if self.next_plays_pending_video(now) => {}
+            "next" if self.state.program.as_ref().is_some_and(|r| self.playlist_def(&r.pid).is_some()) => {
+                let r = self.state.program.clone().expect("checked");
+                let Some(next) = self.playlist_next(&r) else {
+                    // คลิปสุดท้าย: ทำตาม "จบลิสต์" (กลับสไลด์ก่อนหน้า) ถ้าตั้งไว้
+                    let before = self.state.program.clone();
+                    self.playlist_advance(&r, now);
+                    return if self.state.program != before { CmdOutcome::StateChanged } else { CmdOutcome::Nothing };
+                };
+                let nr = SlideRef { pid: r.pid.clone(), slide: next };
+                self.state.preview = self.playlist_next(&nr).map(|s| SlideRef { pid: r.pid.clone(), slide: s });
+                self.state.program = Some(nr);
+                if let Some(run) = self.state.playlist.as_mut() {
+                    run.black = false;
+                }
+            }
             "next" | "prev" | "first" | "last" => {
                 let Some(base) = self.state.program.clone().or_else(|| self.state.preview.clone()) else {
                     return CmdOutcome::Nothing;
@@ -427,6 +716,12 @@ impl Studio {
                 if let Some(v) = msg.get("nextPlaysVideo").and_then(Value::as_bool) {
                     self.state.settings.next_plays_video = v;
                 }
+            }
+            "playlistUpdate" => {
+                if !self.playlist_update(pid, msg) {
+                    return CmdOutcome::Nothing;
+                }
+                return CmdOutcome::LibraryAndState(pid.to_string());
             }
             "videoProps" => {
                 let vid = msg.get("vid").and_then(Value::as_str).unwrap_or("");
@@ -543,9 +838,121 @@ mod tests {
                         autoplay: true, looped: true, muted: true, volume: 1.0, duration: None },
                 ],
                 warnings: vec![],
+                playlist: None,
             },
         );
         s
+    }
+
+    fn clip(id: &str, dur: Option<f64>) -> Meta {
+        Meta {
+            id: id.into(), name: id.into(), original_name: format!("{id}.mp4"), kind: "mp4".into(), size: 1,
+            status: "ready".into(), pages: 1, created_at: 0, error: None, width: 1920, height: 1080,
+            slide_ext: Some(".png".into()), thumb_ext: Some(".jpg".into()), convert_ms: None,
+            videos: vec![VideoInfo { id: "v1".into(), slide: 1, file: "video-1.mp4".into(), name: id.into(), x: 0.0, y: 0.0, w: 1.0, h: 1.0,
+                autoplay: true, looped: false, muted: false, volume: 1.0, duration: dur }],
+            warnings: vec![], playlist: None,
+        }
+    }
+
+    fn studio_with_playlist(end_mode: &str) -> Studio {
+        let mut s = studio_with(5);
+        for c in ["c1", "c2", "c3"] {
+            s.library.insert(c.into(), clip(c, Some(10.0)));
+        }
+        let mut pl = clip("pl", None);
+        pl.kind = "playlist".into();
+        pl.videos.clear();
+        pl.pages = 0;
+        pl.playlist = Some(PlaylistDef::default());
+        s.library.insert("pl".into(), pl);
+        s.handle_command(&json!({"action":"playlistUpdate","pid":"pl","items":[{"pid":"c1"},{"pid":"c2"},{"pid":"c3"},{"pid":"pl"},{"pid":"nope"}],"endMode":end_mode,"afterEnd":"return"}), 0);
+        s
+    }
+
+    #[test]
+    fn playlist_auto_advances_and_returns() {
+        let mut s = studio_with_playlist("continue");
+        assert_eq!(s.library["pl"].pages, 3, "ตัวเองและรายการที่ไม่มีถูกกรองออก");
+        s.handle_command(&json!({"action":"goto","pid":"p1","slide":4}), 0);
+        s.handle_command(&json!({"action":"goto","pid":"pl","slide":1}), 1000);
+        let base = s.state.media.as_ref().unwrap().videos["v1"].base;
+        assert!(!s.tick(base + 9_000));
+        assert!(s.tick(base + 10_000));
+        assert_eq!(s.state.program.as_ref().unwrap().slide, 2);
+        assert!(s.state.media.as_ref().unwrap().videos["v1"].playing, "คลิปถัดไปเริ่มเล่นเอง");
+        // ข้ามไปคลิปสุดท้ายแล้วให้จบ → กลับไปสไลด์ก่อนเริ่ม Playlist
+        s.handle_command(&json!({"action":"goto","pid":"pl","slide":3}), 20_000);
+        let base = s.state.media.as_ref().unwrap().videos["v1"].base;
+        assert!(s.tick(base + 10_000));
+        assert_eq!(s.state.program, Some(SlideRef { pid: "p1".into(), slide: 4 }));
+        assert!(s.state.playlist.is_none());
+    }
+
+    #[test]
+    fn playlist_replay_and_next_at_end() {
+        let mut s = studio_with_playlist("black");
+        s.handle_command(&json!({"action":"goto","pid":"p1","slide":2}), 0);
+        s.handle_command(&json!({"action":"goto","pid":"pl","slide":3}), 1000);
+        let base = s.state.media.as_ref().unwrap().videos["v1"].base;
+        s.tick(base + 10_000);
+        assert!(s.state.playlist.as_ref().unwrap().black);
+        // กดคลิปเดิมซ้ำ → เล่นใหม่ ไม่ดำ
+        s.handle_command(&json!({"action":"goto","pid":"pl","slide":3}), 50_000);
+        assert!(!s.state.playlist.as_ref().unwrap().black);
+        assert!(s.state.media.as_ref().unwrap().videos["v1"].base > base);
+        // ถัดไปบนคลิปสุดท้าย + afterEnd=return → กลับสไลด์เดิม
+        s.handle_command(&json!({"action":"next"}), 60_000);
+        assert_eq!(s.state.program, Some(SlideRef { pid: "p1".into(), slide: 2 }));
+    }
+
+    #[test]
+    fn playlist_cue_and_black_modes() {
+        let mut s = studio_with_playlist("cue");
+        s.handle_command(&json!({"action":"goto","pid":"pl","slide":1}), 0);
+        let base = s.state.media.as_ref().unwrap().videos["v1"].base;
+        assert!(s.tick(base + 10_000));
+        assert_eq!(s.state.program.as_ref().unwrap().slide, 1, "หยุดรอที่คลิปเดิม");
+        assert!(!s.tick(base + 11_000), "ไม่ทำซ้ำ");
+        s.handle_command(&json!({"action":"next"}), 12_000);
+        assert_eq!(s.state.program.as_ref().unwrap().slide, 2);
+
+        let mut s = studio_with_playlist("black");
+        s.handle_command(&json!({"action":"goto","pid":"pl","slide":1}), 0);
+        let base = s.state.media.as_ref().unwrap().videos["v1"].base;
+        s.tick(base + 10_000);
+        assert!(s.state.playlist.as_ref().unwrap().black);
+        s.handle_command(&json!({"action":"next"}), 12_000);
+        assert!(!s.state.playlist.as_ref().unwrap().black);
+        assert_eq!(s.state.program.as_ref().unwrap().slide, 2);
+    }
+
+    #[test]
+    fn playlist_reorder_keeps_on_air_clip_playing() {
+        let mut s = studio_with_playlist("continue");
+        s.handle_command(&json!({"action":"goto","pid":"pl","slide":2}), 0); // c2
+        let before = s.state.media.clone().unwrap();
+        s.handle_command(&json!({"action":"playlistUpdate","pid":"pl","items":["c2","c1","c3"]}), 5_000);
+        assert_eq!(s.state.program.as_ref().unwrap().slide, 1);
+        assert_eq!(s.state.media.as_ref().unwrap().videos["v1"].base, before.videos["v1"].base, "ไม่เริ่มคลิปใหม่");
+        // ลบคลิปออกจากคลัง → หายจาก Playlist
+        assert_eq!(s.remove_from_playlists("c3"), vec!["pl".to_string()]);
+        assert_eq!(s.library["pl"].pages, 2);
+    }
+
+    #[test]
+    fn playlist_loop_and_shuffle() {
+        let mut s = studio_with_playlist("continue");
+        s.handle_command(&json!({"action":"playlistUpdate","pid":"pl","loop":true}), 0);
+        s.handle_command(&json!({"action":"goto","pid":"pl","slide":3}), 0);
+        s.handle_command(&json!({"action":"next"}), 0);
+        assert_eq!(s.state.program.as_ref().unwrap().slide, 1);
+        s.handle_command(&json!({"action":"playlistUpdate","pid":"pl","shuffle":true}), 0);
+        for _ in 0..20 {
+            let cur = s.state.program.as_ref().unwrap().slide;
+            s.handle_command(&json!({"action":"next"}), 0);
+            assert_ne!(s.state.program.as_ref().unwrap().slide, cur, "สุ่มแล้วไม่ซ้ำคลิปเดิม");
+        }
     }
 
     #[test]

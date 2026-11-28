@@ -22,7 +22,10 @@
   <aside class="panel library">
     <div class="panel-head">
       <h2>คลังงานนำเสนอ</h2>
-      <label class="btn primary small" for="fileInput">+ อัปโหลด</label>
+      <span class="head-actions">
+        <button class="btn small" id="btnNewPlaylist" type="button" title="สร้าง Playlist วิดีโอ">+ Playlist</button>
+        <label class="btn primary small" for="fileInput" title="อัปโหลด PPTX / PDF / วิดีโอ">+ ไฟล์</label>
+      </span>
       <input type="file" id="fileInput" multiple hidden accept=".ppt,.pptx,.pps,.ppsx,.pptm,.odp,.key,.pdf,.png,.jpg,.jpeg,.webp,.mp4,.m4v,.webm,.mov,.mkv,.avi,.wmv,.mpg,.mpeg">
     </div>
     <div class="drop" id="drop">ลากไฟล์ PPTX / PDF / วิดีโอ มาวางที่นี่</div>
@@ -71,6 +74,7 @@
         <h2 id="browseTitle">สไลด์</h2>
         <div class="hint">คลิก = เตรียม (Preview) · ดับเบิลคลิก = ออกอากาศ</div>
       </div>
+      <div class="pl-bar" id="plBar" hidden></div>
       <div class="thumbs" id="thumbs"><div class="placeholder">เลือกงานนำเสนอจากคลังทางซ้าย</div></div>
     </div>
   </section>
