@@ -51,6 +51,7 @@
       retry = 0;
       conn.className = 'conn ok'; connText.textContent = 'เชื่อมต่อแล้ว';
       ws.send(JSON.stringify({ type: 'hello', role: 'control' }));
+      PSMedia.startClockSync(() => ws);
     };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
@@ -58,7 +59,8 @@
         case 'welcome':
           if (!msg.authed) toLogin();
           break;
-        case 'library': library = new Map(msg.items.map((p) => [p.id, p])); renderLibrary(); renderThumbs(); renderMonitors(); renderOutputs(); break;
+        case 'library': library = new Map(msg.items.map((p) => [p.id, p])); renderLibrary(); renderThumbs(); renderMonitors(); renderOutputs(); renderMedia(); break;
+        case 'time': PSMedia.onTime(msg); break;
         case 'state': state = msg.state; renderAll(); break;
         case 'clients': clients = msg.clients; renderOutputs(); break;
         case 'error': toast(msg.error); break;
@@ -82,6 +84,8 @@
     renderThumbs();
     renderLibrary();
     renderOutputs();
+    renderMedia();
+    $('#btnVideoFirst').setAttribute('aria-pressed', String(!!(state && state.settings && state.settings.nextPlaysVideo)));
     const allBlack = state && Object.values(state.outputs).length && Object.values(state.outputs).every((o) => o.blackout);
     $('#btnBlackAll').classList.toggle('on', !!allBlack);
   }
@@ -110,7 +114,118 @@
     $('#btnLast').disabled = !p;
     $('#btnNext').disabled = !(p ? state.program.slide < p.pages : state.preview);
     $('#btnTake').disabled = !state.preview;
+    updatePgmVideos();
   }
+
+  // ---------- วิดีโอบนจอ Program (ปิดเสียง ซิงก์กับทุกจอ) ----------
+  let pgm = { key: '', videos: [], ref: null };
+  function fitPgmBox() {
+    const screen = $('#pgmScreen'), img = $('#pgmImg');
+    const p = pgm.ref && library.get(pgm.ref.pid);
+    const aspect = (p && p.width && p.height) ? p.width / p.height : (img.naturalWidth / img.naturalHeight) || 16 / 9;
+    PSMedia.fitBox($('#pgmBox'), screen.clientWidth, screen.clientHeight, aspect, 'contain');
+  }
+  function updatePgmVideos() {
+    const ref = state && state.program;
+    const p = ref && library.get(ref.pid);
+    const sig = p ? `${ref.pid}:${ref.slide}:${(p.videos || []).length}` : '';
+    if (sig === pgm.key) return;
+    PSMedia.stop(pgm.videos);
+    $('#pgmBox').replaceChildren();
+    pgm = { key: sig, ref, videos: p ? PSMedia.buildVideos($('#pgmBox'), p, ref.slide) : [] };
+    fitPgmBox();
+  }
+  new ResizeObserver(fitPgmBox).observe($('#pgmScreen'));
+  $('#pgmImg').addEventListener('load', fitPgmBox);
+
+  // ---------- แผงควบคุมวิดีโอ ----------
+  const ICON = {
+    play: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5l12 7-12 7z"/></svg>',
+    pause: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg>',
+    restart: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5v14"/><path d="M19 5L9 12l10 7z"/></svg>',
+    auto: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L4 14h8l-1 8 9-12h-8z"/></svg>',
+    loop: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg>',
+    sound: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>',
+    mute: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>',
+  };
+  function iconBtn(cls, label, icon, onclick) {
+    const b = el('button', { class: 'ibtn ' + cls, title: label, type: 'button', onclick });
+    b.setAttribute('aria-label', label);
+    b.innerHTML = icon; // ไอคอนเป็นค่าคงที่ในโค้ด ไม่ใช่ข้อมูลจากผู้ใช้
+    return b;
+  }
+  let mediaSig = '';
+  const mediaRows = new Map();
+  function durationOf(v) {
+    if (v.duration) return v.duration;
+    const vel = pgm.videos.find((e) => e._info.id === v.id);
+    return vel && isFinite(vel.duration) ? vel.duration : 0;
+  }
+  function renderMedia() {
+    const panel = $('#mediaPanel');
+    const ref = state && state.program;
+    const p = ref && library.get(ref.pid);
+    const vids = p ? PSMedia.videosOn(p, ref.slide) : [];
+    panel.hidden = !vids.length;
+    if (!vids.length) { mediaSig = ''; mediaRows.clear(); return; }
+    const sig = JSON.stringify([ref.pid, ref.slide, vids]);
+    if (sig !== mediaSig) {
+      mediaSig = sig;
+      mediaRows.clear();
+      $('#mediaTitle').textContent = `วิดีโอ · สไลด์ ${ref.slide}`;
+      $('#mediaRows').replaceChildren(...vids.map((v) => {
+        const prop = (k) => () => cmd('videoProps', { pid: p.id, vid: v.id, [k]: !v[k] });
+        const playBtn = iconBtn('play', 'เล่น/หยุด', ICON.play, () => cmd('media', { op: 'toggle', vid: v.id }));
+        const fill = el('i');
+        const track = el('div', { class: 'mtrack', title: 'คลิกเพื่อเลื่อนตำแหน่ง', onclick: (e) => {
+          const d = durationOf(v);
+          if (!d) return;
+          const r = track.getBoundingClientRect();
+          cmd('media', { op: 'seek', vid: v.id, pos: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d });
+        } }, fill);
+        const cur = el('b'), total = el('span');
+        const stateTag = el('span', { class: 'mstate' });
+        const muteBtn = iconBtn(v.muted ? 'on' : '', v.muted ? 'วิดีโอนี้ปิดเสียง' : 'วิดีโอนี้มีเสียง', v.muted ? ICON.mute : ICON.sound, prop('muted'));
+        mediaRows.set(v.id, { v, playBtn, fill, cur, total, stateTag });
+        return el('div', { class: 'mrow' },
+          el('div', { class: 'mname' }, el('b', { title: v.name }, v.name), stateTag),
+          iconBtn('', 'เริ่มใหม่', ICON.restart, () => cmd('media', { op: 'restart', vid: v.id })),
+          playBtn,
+          el('div', { class: 'mbar' }, track, el('div', { class: 'mtime' }, cur, total)),
+          iconBtn(v.autoplay ? 'on' : '', 'เล่นอัตโนมัติเมื่อสไลด์ขึ้นจอ', ICON.auto, prop('autoplay')),
+          iconBtn(v.loop ? 'on' : '', 'วนซ้ำ', ICON.loop, prop('loop')),
+          muteBtn);
+      }));
+    }
+    tickMedia();
+  }
+  function tickMedia() {
+    if (!mediaRows.size || !state) return;
+    const ref = state.program;
+    for (const [vid, r] of mediaRows) {
+      const ps = PSMedia.playStateFor(state, ref.pid, ref.slide, vid);
+      const d = durationOf(r.v);
+      let t = ps ? PSMedia.position(ps) : 0;
+      if (d) t = r.v.loop ? ((t % d) + d) % d : Math.min(Math.max(t, 0), d);
+      const playing = !!(ps && ps.playing) && !(d && !r.v.loop && t >= d);
+      r.fill.style.width = d ? `${(t / d) * 100}%` : '0';
+      r.cur.textContent = PSMedia.fmt(t);
+      r.total.textContent = d ? PSMedia.fmt(d) : '--:--';
+      if (r.playBtn._playing !== playing) {
+        r.playBtn._playing = playing;
+        r.playBtn.innerHTML = playing ? ICON.pause : ICON.play;
+      }
+      r.stateTag.className = 'mstate ' + (playing ? 'playing' : 'paused');
+      r.stateTag.textContent = playing ? 'กำลังเล่น' : (d && t >= d ? 'จบแล้ว' : (ps && ps.started ? 'หยุดอยู่' : 'รอเล่น'));
+    }
+  }
+  setInterval(() => {
+    tickMedia();
+    if (state) for (const v of pgm.videos) {
+      PSMedia.sync(v, PSMedia.playStateFor(state, pgm.ref.pid, pgm.ref.slide, v._info.id), { audio: false });
+    }
+  }, 250);
+  $('#btnVideoFirst').onclick = () => cmd('settings', { nextPlaysVideo: !(state && state.settings && state.settings.nextPlaysVideo) });
 
   function renderLibrary() {
     const list = $('#libList');
@@ -121,7 +236,11 @@
       let meta;
       if (p.status === 'processing') meta = el('span', {}, el('span', { class: 'spin' }), ' กำลังแปลงไฟล์…');
       else if (p.status === 'error') meta = el('span', { class: 'err', title: p.error }, '✘ ' + (p.error || 'ผิดพลาด'));
-      else meta = el('span', {}, `${p.pages} หน้า · ${fmtSize(p.size || 0)}`);
+      else {
+        const nv = (p.videos || []).length;
+        meta = el('span', {}, `${p.pages} หน้า${nv ? ` · วิดีโอ ${nv}` : ''} · ${fmtSize(p.size || 0)}`,
+          (p.warnings || []).length ? el('span', { class: 'warn', title: p.warnings.join('\n') }, ' ⚠') : null);
+      }
       const thumb = el('div', { class: 'lib-thumb' });
       if (p.status === 'ready') thumb.style.backgroundImage = `url("${thumbUrl(p, 1)}")`;
       else thumb.textContent = p.type.toUpperCase();
@@ -156,7 +275,7 @@
       thumbsFor = '';
       return;
     }
-    const key = `${p.id}:${p.pages}`;
+    const key = `${p.id}:${p.pages}:${(p.videos || []).length}`;
     if (thumbsFor !== key) {
       thumbsFor = key;
       const frag = [];
@@ -165,7 +284,8 @@
           class: 'thumb',
           onclick: () => (directMode.checked ? cmd('goto', { pid: p.id, slide: n }) : cmd('cue', { pid: p.id, slide: n })),
           ondblclick: () => cmd('goto', { pid: p.id, slide: n }),
-        }, el('img', { src: thumbUrl(p, n), loading: 'lazy', alt: `สไลด์ ${n}` }), el('span', { class: 'num' }, String(n))));
+        }, el('img', { src: thumbUrl(p, n), loading: 'lazy', alt: `สไลด์ ${n}` }), el('span', { class: 'num' }, String(n)),
+        (p.videos || []).some((v) => v.slide === n) ? el('span', { class: 'vbadge', title: 'มีวิดีโอ' }, '▶ วิดีโอ') : null));
       }
       box.replaceChildren(...frag);
     }
@@ -219,6 +339,7 @@
         const o = state.outputs[name];
         if (k === 'transparent') return patch({ background: input.checked ? 'transparent' : ($('[data-k=background]', card).value || '#000000') });
         if (k === 'background') return patch({ background: input.value });
+        if (input.type === 'checkbox') return patch({ [k]: input.checked });
         const v = input.type === 'number' || input.type === 'range' ? Number(input.value) : input.value;
         if (o && o[k] !== v) patch({ [k]: v });
       });
@@ -270,6 +391,7 @@
       if (input === document.activeElement) return;
       const k = input.dataset.k;
       if (k === 'transparent') input.checked = transparent;
+      else if (input.type === 'checkbox') input.checked = !!o[k];
       else if (k === 'background') { if (!transparent) input.value = o.background; input.disabled = transparent; }
       else if (input.value !== String(o[k] ?? '')) input.value = o[k] ?? '';
     });
@@ -363,6 +485,7 @@
     else if (k === 'Home') cmd('first');
     else if (k === 'End') cmd('last');
     else if (k === 'b' || k === 'B' || k === '.') toggleBlackAll();
+    else if (k === 'p' || k === 'P') cmd('media', { op: 'toggle' });
     else handled = false;
     if (handled) e.preventDefault();
   });
@@ -389,7 +512,8 @@
     const c = info.capabilities;
     $('#caps').replaceChildren(
       el('span', { class: c.soffice ? '' : 'no' }, `PPT/PPTX: ${c.soffice ? '✔ LibreOffice' : '✘ ไม่พบ LibreOffice'}`), ' · ',
-      el('span', { class: c.pdftoppm ? '' : 'no' }, `PDF: ${c.pdftoppm ? '✔ poppler' : '✘ ไม่พบ pdftoppm'}`));
+      el('span', { class: c.pdftoppm ? '' : 'no' }, `PDF: ${c.pdftoppm ? '✔ poppler' : '✘ ไม่พบ pdftoppm'}`), ' · ',
+      el('span', { class: c.ffmpeg ? '' : 'no' }, `วิดีโอ: ${c.ffmpeg ? '✔ ffmpeg' : '✘ ไม่พบ ffmpeg'}`));
   }).catch(() => {});
 
   connect();

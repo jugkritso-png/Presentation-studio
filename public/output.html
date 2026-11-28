@@ -8,9 +8,14 @@
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; cursor: none; }
   #root { position: absolute; inset: 0; background: #000; }
   #canvas { position: absolute; overflow: hidden; }
-  #area { position: absolute; }
-  .layer { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; object-fit: contain; display: block; }
+  #area { position: absolute; overflow: hidden; }
+  .layer { position: absolute; inset: 0; opacity: 0; }
   .layer.on { opacity: 1; }
+  .box { position: absolute; }
+  .box > img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #unmute { position: fixed; right: 12px; bottom: 12px; z-index: 12; display: none; padding: 10px 14px; border: 0; border-radius: 6px;
+    background: rgba(0,0,0,.75); color: #fff; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+  #unmute.on { display: block; }
   #black { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
   #black.on { opacity: 1; }
   #test { position: absolute; inset: 0; display: none; }
@@ -28,17 +33,16 @@
 <body>
 <div id="root">
   <div id="canvas">
-    <div id="area">
-      <img class="layer" id="a" alt="">
-      <img class="layer" id="b" alt="">
-    </div>
+    <div id="area"></div>
     <canvas id="test"></canvas>
     <div id="black"></div>
   </div>
 </div>
 <div id="ident"></div>
 <div id="status">● ขาดการเชื่อมต่อกับเซิร์ฟเวอร์…</div>
+<button id="unmute" type="button">คลิกเพื่อเปิดเสียงวิดีโอ</button>
 <div id="hint">ดับเบิลคลิก หรือกด F เพื่อเต็มจอ</div>
+<script src="/static/media.js"></script>
 <script src="/static/output.js"></script>
 </body>
 </html>

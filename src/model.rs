@@ -11,6 +11,27 @@ pub struct SlideRef {
     pub slide: u32,
 }
 
+/// วิดีโอบนสไลด์ ตำแหน่งเป็นสัดส่วนของสไลด์ (0..1)
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoInfo {
+    pub id: String,
+    pub slide: u32,
+    pub file: String,
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub autoplay: bool,
+    #[serde(rename = "loop")]
+    pub looped: bool,
+    pub muted: bool,
+    pub volume: f64,
+    #[serde(default)]
+    pub duration: Option<f64>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Meta {
@@ -36,6 +57,10 @@ pub struct Meta {
     pub thumb_ext: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub convert_ms: Option<u64>,
+    #[serde(default)]
+    pub videos: Vec<VideoInfo>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 impl Meta {
@@ -67,6 +92,9 @@ pub struct OutputSettings {
     pub freeze: bool,
     pub frozen: Option<SlideRef>,
     pub test_pattern: bool,
+    /// จอนี้ส่งเสียงวิดีโอไหม
+    pub audio: bool,
+    pub volume: i64,
 }
 
 impl Default for OutputSettings {
@@ -89,6 +117,8 @@ impl Default for OutputSettings {
             freeze: false,
             frozen: None,
             test_pattern: false,
+            audio: false,
+            volume: 100,
         }
     }
 }
@@ -100,9 +130,50 @@ impl OutputSettings {
             "stream" => "Live Stream",
             other => other,
         };
-        Self { label: label.into(), ..Default::default() }
+        // ค่าเริ่มต้น: เสียงออกทาง Live Stream, จอ LED ปิดเสียง (ใช้เสียงจากมิกเซอร์)
+        Self { label: label.into(), audio: name == "stream", ..Default::default() }
     }
 }
+
+/// สถานะการเล่นของวิดีโอหนึ่งตัว
+/// กำลังเล่น: ตำแหน่ง = (เวลาเซิร์ฟเวอร์ - base) / 1000 วินาที, หยุด: ตำแหน่ง = pos
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PlayState {
+    pub playing: bool,
+    pub base: i64,
+    pub pos: f64,
+    pub started: bool,
+}
+
+impl PlayState {
+    fn position(&self, now: i64) -> f64 {
+        if self.playing { ((now - self.base) as f64 / 1000.0).max(0.0) } else { self.pos }
+    }
+}
+
+/// วิดีโอของสไลด์ที่อยู่บน Program
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct MediaState {
+    pub pid: String,
+    pub slide: u32,
+    pub videos: BTreeMap<String, PlayState>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    /// กดถัดไปบนสไลด์ที่มีวิดีโอแบบ "คลิกเพื่อเล่น" จะเล่นวิดีโอก่อน (แบบ PowerPoint)
+    pub next_plays_video: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { next_plays_video: true }
+    }
+}
+
+/// เวลาหน่วงก่อนเริ่มเล่น ให้ทุกจอได้รับคำสั่งและเริ่มพร้อมกัน
+const START_LEAD_MS: i64 = 200;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -110,6 +181,8 @@ pub struct StudioState {
     pub program: Option<SlideRef>,
     pub preview: Option<SlideRef>,
     pub outputs: BTreeMap<String, OutputSettings>,
+    pub media: Option<MediaState>,
+    pub settings: Settings,
 }
 
 impl Default for StudioState {
@@ -118,7 +191,7 @@ impl Default for StudioState {
         for n in ["led", "stream"] {
             outputs.insert(n.to_string(), OutputSettings::for_name(n));
         }
-        Self { program: None, preview: None, outputs }
+        Self { program: None, preview: None, outputs, media: None, settings: Settings::default() }
     }
 }
 
@@ -132,6 +205,8 @@ pub fn valid_output_name(name: &str) -> bool {
 pub enum CmdOutcome {
     Nothing,
     StateChanged,
+    /// ค่าวิดีโอใน presentation นี้เปลี่ยน → บันทึก meta + ส่งคลังใหม่
+    LibraryChanged(String),
     Identify(Option<String>),
 }
 
@@ -178,6 +253,10 @@ impl Studio {
                 changed = true;
             }
         }
+        if self.state.media.as_ref().is_some_and(|m| m.pid == pid) {
+            self.state.media = None;
+            changed = true;
+        }
         for o in self.state.outputs.values_mut() {
             if o.frozen.as_ref().is_some_and(|x| x.pid == pid) {
                 o.frozen = None;
@@ -187,7 +266,101 @@ impl Studio {
         changed
     }
 
-    pub fn handle_command(&mut self, msg: &Value) -> CmdOutcome {
+    fn videos_on(&self, r: &SlideRef) -> Vec<&VideoInfo> {
+        self.library.get(&r.pid).map(|p| p.videos.iter().filter(|v| v.slide == r.slide).collect()).unwrap_or_default()
+    }
+
+    /// เมื่อ Program เปลี่ยนสไลด์ เริ่มสถานะวิดีโอของสไลด์ใหม่ (เล่นอัตโนมัติถ้าตั้งไว้)
+    pub fn sync_media(&mut self, now: i64) {
+        let Some(r) = self.state.program.clone() else {
+            self.state.media = None;
+            return;
+        };
+        if self.state.media.as_ref().is_some_and(|m| m.pid == r.pid && m.slide == r.slide) {
+            return;
+        }
+        let videos = self.videos_on(&r);
+        if videos.is_empty() {
+            self.state.media = None;
+            return;
+        }
+        let map = videos
+            .iter()
+            .map(|v| {
+                let st = if v.autoplay {
+                    PlayState { playing: true, base: now + START_LEAD_MS, pos: 0.0, started: true }
+                } else {
+                    PlayState { playing: false, base: 0, pos: 0.0, started: false }
+                };
+                (v.id.clone(), st)
+            })
+            .collect();
+        self.state.media = Some(MediaState { pid: r.pid, slide: r.slide, videos: map });
+    }
+
+    fn media_op(&mut self, op: &str, vid: Option<&str>, pos: Option<f64>, now: i64) -> bool {
+        let Some(m) = self.state.media.as_mut() else { return false };
+        let targets: Vec<String> = match vid {
+            Some(v) if m.videos.contains_key(v) => vec![v.to_string()],
+            Some(_) => return false,
+            None => m.videos.keys().cloned().collect(),
+        };
+        let any_playing = targets.iter().any(|k| m.videos[k].playing);
+        for k in targets {
+            let st = m.videos.get_mut(&k).expect("target exists");
+            let play = |st: &mut PlayState, from: f64| {
+                st.playing = true;
+                st.started = true;
+                st.base = now + START_LEAD_MS - (from * 1000.0) as i64;
+            };
+            match op {
+                "play" => if !st.playing { let p = st.pos; play(st, p) },
+                "pause" => if st.playing { st.pos = st.position(now); st.playing = false },
+                "toggle" => {
+                    if any_playing {
+                        if st.playing { st.pos = st.position(now); st.playing = false }
+                    } else {
+                        let p = st.pos;
+                        play(st, p);
+                    }
+                }
+                "restart" => { st.pos = 0.0; play(st, 0.0) }
+                "seek" => {
+                    let p = pos.unwrap_or(0.0).max(0.0);
+                    st.pos = p;
+                    st.started = true;
+                    if st.playing { st.base = now - (p * 1000.0) as i64 }
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// ถ้าสไลด์ปัจจุบันมีวิดีโอแบบคลิกเพื่อเล่นที่ยังไม่ได้เล่น ให้เล่นตัวแรก แทนการเปลี่ยนสไลด์
+    fn next_plays_pending_video(&mut self, now: i64) -> bool {
+        if !self.state.settings.next_plays_video {
+            return false;
+        }
+        let Some(r) = self.state.program.clone() else { return false };
+        let pending = self.videos_on(&r).into_iter().map(|v| v.id.clone()).find(|id| {
+            self.state.media.as_ref().is_some_and(|m| m.videos.get(id).is_some_and(|st| !st.started))
+        });
+        match pending {
+            Some(id) => self.media_op("play", Some(&id), None, now),
+            None => false,
+        }
+    }
+
+    pub fn handle_command(&mut self, msg: &Value, now: i64) -> CmdOutcome {
+        let outcome = self.handle_command_inner(msg, now);
+        if matches!(outcome, CmdOutcome::StateChanged) {
+            self.sync_media(now);
+        }
+        outcome
+    }
+
+    fn handle_command_inner(&mut self, msg: &Value, now: i64) -> CmdOutcome {
         let action = msg.get("action").and_then(Value::as_str).unwrap_or("");
         let pid = msg.get("pid").and_then(Value::as_str).unwrap_or("");
         let slide = msg.get("slide").and_then(Value::as_f64).map(|f| f.round() as i64).unwrap_or(1);
@@ -207,6 +380,7 @@ impl Studio {
                 self.state.preview = self.next_of(&r);
                 self.state.program = Some(r);
             }
+            "next" if self.next_plays_pending_video(now) => {}
             "next" | "prev" | "first" | "last" => {
                 let Some(base) = self.state.program.clone().or_else(|| self.state.preview.clone()) else {
                     return CmdOutcome::Nothing;
@@ -240,6 +414,29 @@ impl Studio {
                     return CmdOutcome::Nothing;
                 }
                 self.state.outputs.insert(name.to_string(), OutputSettings::for_name(name));
+            }
+            "media" => {
+                let op = msg.get("op").and_then(Value::as_str).unwrap_or("");
+                let vid = msg.get("vid").and_then(Value::as_str);
+                let pos = msg.get("pos").and_then(Value::as_f64).filter(|f| f.is_finite());
+                if !self.media_op(op, vid, pos, now) {
+                    return CmdOutcome::Nothing;
+                }
+            }
+            "settings" => {
+                if let Some(v) = msg.get("nextPlaysVideo").and_then(Value::as_bool) {
+                    self.state.settings.next_plays_video = v;
+                }
+            }
+            "videoProps" => {
+                let vid = msg.get("vid").and_then(Value::as_str).unwrap_or("");
+                let Some(v) = self.library.get_mut(pid).and_then(|p| p.videos.iter_mut().find(|v| v.id == vid)) else {
+                    return CmdOutcome::Nothing;
+                };
+                if let Some(b) = msg.get("autoplay").and_then(Value::as_bool) { v.autoplay = b }
+                if let Some(b) = msg.get("loop").and_then(Value::as_bool) { v.looped = b }
+                if let Some(b) = msg.get("muted").and_then(Value::as_bool) { v.muted = b }
+                return CmdOutcome::LibraryChanged(pid.to_string());
             }
             "identify" => return CmdOutcome::Identify(Some(name.to_string()).filter(|s| !s.is_empty())),
             _ => return CmdOutcome::Nothing,
@@ -290,6 +487,8 @@ impl Studio {
                 "offsetX" => { if let Some(n) = int(v) { o.offset_x = n.clamp(-32768, 32768) } }
                 "offsetY" => { if let Some(n) = int(v) { o.offset_y = n.clamp(-32768, 32768) } }
                 "radius" => { if let Some(n) = int(v) { o.radius = n.clamp(0, 1000) } }
+                "volume" => { if let Some(n) = int(v) { o.volume = n.clamp(0, 100) } }
+                "audio" => o.audio = truthy(v),
                 "blackout" => o.blackout = truthy(v),
                 "testPattern" => o.test_pattern = truthy(v),
                 "freeze" => {
@@ -337,33 +536,78 @@ mod tests {
                 slide_ext: Some(".png".into()),
                 thumb_ext: Some(".jpg".into()),
                 convert_ms: None,
+                videos: vec![
+                    VideoInfo { id: "v1".into(), slide: 2, file: "video-1.mp4".into(), name: "a".into(), x: 0.1, y: 0.1, w: 0.5, h: 0.5,
+                        autoplay: false, looped: false, muted: false, volume: 1.0, duration: Some(10.0) },
+                    VideoInfo { id: "v2".into(), slide: 3, file: "video-2.mp4".into(), name: "b".into(), x: 0.0, y: 0.0, w: 1.0, h: 1.0,
+                        autoplay: true, looped: true, muted: true, volume: 1.0, duration: None },
+                ],
+                warnings: vec![],
             },
         );
         s
     }
 
     #[test]
+    fn video_autoplay_click_and_next_behaviour() {
+        let mut s = studio_with(5);
+        // สไลด์ 3 เล่นอัตโนมัติ
+        s.handle_command(&json!({"action":"goto","pid":"p1","slide":3}), 1000);
+        let m = s.state.media.clone().unwrap();
+        assert!(m.videos["v2"].playing && m.videos["v2"].base == 1000 + START_LEAD_MS);
+        // สไลด์ 2 คลิกเพื่อเล่น: ถัดไปครั้งแรกเล่นวิดีโอ ครั้งที่สองจึงเปลี่ยนสไลด์
+        s.handle_command(&json!({"action":"goto","pid":"p1","slide":2}), 2000);
+        assert!(!s.state.media.as_ref().unwrap().videos["v1"].playing);
+        s.handle_command(&json!({"action":"next"}), 3000);
+        assert_eq!(s.state.program.as_ref().unwrap().slide, 2);
+        assert!(s.state.media.as_ref().unwrap().videos["v1"].playing);
+        s.handle_command(&json!({"action":"next"}), 4000);
+        assert_eq!(s.state.program.as_ref().unwrap().slide, 3);
+        // ปิดตัวเลือกแล้วถัดไปเปลี่ยนสไลด์ทันที
+        s.handle_command(&json!({"action":"settings","nextPlaysVideo":false}), 0);
+        s.handle_command(&json!({"action":"goto","pid":"p1","slide":2}), 5000);
+        s.handle_command(&json!({"action":"next"}), 6000);
+        assert_eq!(s.state.program.as_ref().unwrap().slide, 3);
+    }
+
+    #[test]
+    fn media_pause_resume_seek() {
+        let mut s = studio_with(5);
+        s.handle_command(&json!({"action":"goto","pid":"p1","slide":2}), 0);
+        s.handle_command(&json!({"action":"media","op":"play"}), 1000);
+        // เล่นไป 3 วินาที (หลังเวลาหน่วงเริ่ม) แล้วหยุด
+        s.handle_command(&json!({"action":"media","op":"pause","vid":"v1"}), 1000 + START_LEAD_MS + 3000);
+        let st = s.state.media.as_ref().unwrap().videos["v1"].clone();
+        assert!(!st.playing && (st.pos - 3.0).abs() < 1e-9);
+        s.handle_command(&json!({"action":"media","op":"seek","vid":"v1","pos":7.5}), 9000);
+        assert_eq!(s.state.media.as_ref().unwrap().videos["v1"].pos, 7.5);
+        assert!(matches!(s.handle_command(&json!({"action":"media","op":"play","vid":"nope"}), 0), CmdOutcome::Nothing));
+        s.handle_command(&json!({"action":"clear"}), 0);
+        assert!(s.state.media.is_none());
+    }
+
+    #[test]
     fn goto_next_prev_clamp() {
         let mut s = studio_with(3);
-        s.handle_command(&json!({"action":"goto","pid":"p1","slide":2}));
+        s.handle_command(&json!({"action":"goto","pid":"p1","slide":2}), 0);
         assert_eq!(s.state.program, Some(SlideRef { pid: "p1".into(), slide: 2 }));
         assert_eq!(s.state.preview.as_ref().unwrap().slide, 3);
-        s.handle_command(&json!({"action":"next"}));
-        s.handle_command(&json!({"action":"next"}));
+        s.handle_command(&json!({"action":"next"}), 0);
+        s.handle_command(&json!({"action":"next"}), 0);
         assert_eq!(s.state.program.as_ref().unwrap().slide, 3);
-        s.handle_command(&json!({"action":"first"}));
-        s.handle_command(&json!({"action":"prev"}));
+        s.handle_command(&json!({"action":"first"}), 0);
+        s.handle_command(&json!({"action":"prev"}), 0);
         assert_eq!(s.state.program.as_ref().unwrap().slide, 1);
-        s.handle_command(&json!({"action":"goto","pid":"p1","slide":99}));
+        s.handle_command(&json!({"action":"goto","pid":"p1","slide":99}), 0);
         assert_eq!(s.state.program.as_ref().unwrap().slide, 3);
     }
 
     #[test]
     fn cue_and_take() {
         let mut s = studio_with(5);
-        s.handle_command(&json!({"action":"cue","pid":"p1","slide":4}));
+        s.handle_command(&json!({"action":"cue","pid":"p1","slide":4}), 0);
         assert!(s.state.program.is_none());
-        s.handle_command(&json!({"action":"take"}));
+        s.handle_command(&json!({"action":"take"}), 0);
         assert_eq!(s.state.program.as_ref().unwrap().slide, 4);
         assert_eq!(s.state.preview.as_ref().unwrap().slide, 5);
     }
@@ -371,24 +615,24 @@ mod tests {
     #[test]
     fn unknown_presentation_is_ignored() {
         let mut s = studio_with(5);
-        assert!(matches!(s.handle_command(&json!({"action":"goto","pid":"nope"})), CmdOutcome::Nothing));
+        assert!(matches!(s.handle_command(&json!({"action":"goto","pid":"nope"}), 0), CmdOutcome::Nothing));
         assert!(s.state.program.is_none());
     }
 
     #[test]
     fn output_patch_validates_and_freezes() {
         let mut s = studio_with(5);
-        s.handle_command(&json!({"action":"goto","pid":"p1","slide":2}));
+        s.handle_command(&json!({"action":"goto","pid":"p1","slide":2}), 0);
         s.handle_command(&json!({"action":"output","name":"led","patch":{
             "scale": 500, "fit":"bogus", "freeze": true, "canvasWidth": 3840.4, "evil": 1
-        }}));
+        }}), 0);
         let o = &s.state.outputs["led"];
         assert_eq!(o.scale, 100);
         assert_eq!(o.fit, "contain");
         assert_eq!(o.canvas_width, 3840);
         assert_eq!(o.frozen.as_ref().unwrap().slide, 2);
         assert!(matches!(
-            s.handle_command(&json!({"action":"output","name":"../x","patch":{}})),
+            s.handle_command(&json!({"action":"output","name":"../x","patch":{}}), 0),
             CmdOutcome::Nothing
         ));
     }

@@ -23,9 +23,9 @@
     <div class="panel-head">
       <h2>คลังงานนำเสนอ</h2>
       <label class="btn primary small" for="fileInput">+ อัปโหลด</label>
-      <input type="file" id="fileInput" multiple hidden accept=".ppt,.pptx,.pps,.ppsx,.pptm,.odp,.key,.pdf,.png,.jpg,.jpeg,.webp">
+      <input type="file" id="fileInput" multiple hidden accept=".ppt,.pptx,.pps,.ppsx,.pptm,.odp,.key,.pdf,.png,.jpg,.jpeg,.webp,.mp4,.m4v,.webm,.mov,.mkv,.avi,.wmv,.mpg,.mpeg">
     </div>
-    <div class="drop" id="drop">ลากไฟล์ PPT / PPTX / PDF มาวางที่นี่</div>
+    <div class="drop" id="drop">ลากไฟล์ PPTX / PDF / วิดีโอ มาวางที่นี่</div>
     <div id="uploads"></div>
     <ul class="lib-list" id="libList"></ul>
     <div class="caps" id="caps"></div>
@@ -40,7 +40,7 @@
       </div>
       <div class="monitor program">
         <div class="mon-label"><span class="tag pgm">PROGRAM</span><span id="pgmInfo">—</span></div>
-        <div class="screen"><img id="pgmImg" alt=""><div class="empty">ไม่มีสไลด์ออกอากาศ</div></div>
+        <div class="screen" id="pgmScreen"><img id="pgmImg" alt=""><div class="vbox" id="pgmBox"></div><div class="empty">ไม่มีสไลด์ออกอากาศ</div></div>
       </div>
     </div>
 
@@ -50,9 +50,20 @@
       <button class="btn take" id="btnTake" title="ส่ง Preview ขึ้น Program (Enter)">TAKE</button>
       <button class="btn big" id="btnNext" title="ถัดไป (→ / PageDown / Space)">ถัดไป ▶</button>
       <button class="btn" id="btnLast" title="สไลด์สุดท้าย (End)">⏭</button>
+      <button class="btn small" id="btnVideoFirst" aria-pressed="true" title="กดถัดไปบนสไลด์ที่มีวิดีโอแบบคลิกเพื่อเล่น จะเล่นวิดีโอก่อน (แบบ PowerPoint)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l8 7-8 7z"/><path d="M15 6l6 6-6 6"/></svg>วิดีโอก่อน
+      </button>
       <label class="toggle" title="คลิกสไลด์แล้วออกอากาศทันที ไม่ต้องกด TAKE">
         <input type="checkbox" id="directMode"> คลิกแล้วออกอากาศทันที
       </label>
+    </div>
+
+    <div class="panel media-panel" id="mediaPanel" hidden>
+      <div class="panel-head">
+        <h2 id="mediaTitle">วิดีโอ</h2>
+        <div class="hint">เล่น/หยุดทั้งหมด <kbd>P</kbd> · ซิงก์ทุกจอ</div>
+      </div>
+      <div id="mediaRows"></div>
     </div>
 
     <div class="panel slides-panel">
@@ -114,6 +125,10 @@
           <span class="row"><input data-k="background" type="color"><span class="mini"><input type="checkbox" data-k="transparent"> โปร่งใส</span></span>
         </label>
         <label>มุมโค้ง (px)<input data-k="radius" type="number" min="0" max="200"></label>
+        <label>เสียงวิดีโอ
+          <span class="row mini"><input type="checkbox" data-k="audio"> ส่งเสียงจากจอนี้</span>
+        </label>
+        <label>ระดับเสียง <output data-o="volume"></output>%<input data-k="volume" type="range" min="0" max="100"></label>
         <label class="wide"><span>ขนาดสไลด์ <output data-o="scale"></output>%</span><input data-k="scale" type="range" min="10" max="100"></label>
         <label class="wide"><span>ตำแหน่งแนวนอน <output data-o="alignX"></output>%</span><input data-k="alignX" type="range" min="0" max="100"></label>
         <label class="wide"><span>ตำแหน่งแนวตั้ง <output data-o="alignY"></output>%</span><input data-k="alignY" type="range" min="0" max="100"></label>
@@ -134,6 +149,7 @@
   </div>
 </template>
 
+<script src="/static/media.js"></script>
 <script src="/static/control.js"></script>
 </body>
 </html>

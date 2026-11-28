@@ -15,11 +15,10 @@
 
   const $ = (id) => document.getElementById(id);
   const root = $('root'), canvas = $('canvas'), area = $('area'), black = $('black');
-  const layers = [$('a'), $('b')];
+  const unmute = $('unmute');
   const test = $('test'), ident = $('ident'), status = $('status'), hint = $('hint');
-  let front = 0;           // layer ที่กำลังแสดง
-  let shownSrc = '';
-  let wantedSrc = '';
+  let current = null;      // layer ที่กำลังแสดง { key, el, box, img, videos }
+  let wantedKey = '';
   let settings = {};
   let library = new Map();
   let lastState = null;
@@ -37,6 +36,15 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'f' || e.key === 'F') toggleFullscreen(); });
 
   // ---------- Layout ----------
+  let areaSize = { w: 0, h: 0 };
+  const transitionMs = () => (settings.transition === 'cut' ? 0 : (settings.transitionMs ?? 400));
+  const fitMode = () => (settings.fit === 'fill' ? 'fill' : settings.fit === 'cover' ? 'cover' : 'contain');
+  // กล่องสไลด์ในแต่ละ layer มีสัดส่วนเท่าสไลด์ วิดีโอจึงวางตามตำแหน่งเดิมใน PowerPoint ได้ทุกโหมด
+  function fitLayer(l) {
+    const box = l.firstElementChild;
+    if (box) PSMedia.fitBox(box, areaSize.w, areaSize.h, slideAspect, fitMode());
+  }
+
   function layout() {
     const s = settings;
     const dpr = window.devicePixelRatio || 1;
@@ -63,13 +71,13 @@
     const ay = (ch - ah) * ((s.alignY ?? 50) / 100);
     Object.assign(area.style, {
       left: ax + 'px', top: ay + 'px', width: aw + 'px', height: ah + 'px',
-      borderRadius: (s.radius || 0) + 'px', overflow: s.radius ? 'hidden' : 'visible',
+      borderRadius: (s.radius || 0) + 'px',
     });
-    const fit = s.fit === 'fill' ? 'fill' : s.fit === 'cover' ? 'cover' : 'contain';
-    for (const l of layers) l.style.objectFit = fit;
+    areaSize = { w: aw, h: ah };
+    area.querySelectorAll('.layer').forEach(fitLayer);
 
-    const ms = s.transition === 'cut' ? 0 : (s.transitionMs ?? 400);
-    for (const l of layers) l.style.transition = `opacity ${ms}ms ease`;
+    const ms = transitionMs();
+    area.querySelectorAll('.layer').forEach((l) => { l.style.transition = `opacity ${ms}ms ease`; });
     black.style.transition = area.style.transition = `opacity ${Math.max(ms, 250)}ms ease`;
 
     if (s.testPattern) drawTestPattern(cw, ch, dpr);
@@ -124,32 +132,77 @@
     if (src) { const i = new Image(); i.src = src; }
   }
 
-  function show(src) {
-    wantedSrc = src;
-    if (src === shownSrc) return;
-    if (!src) {
-      layers.forEach((l) => l.classList.remove('on'));
-      shownSrc = '';
-      return;
-    }
-    const back = layers[1 - front];
-    const img = new Image();
+  function retire(layer) {
+    if (!layer) return;
+    layer.el.classList.remove('on');
+    layer.videos.forEach((v) => v.pause()); // ค้างเฟรมไว้ระหว่าง fade
+    setTimeout(() => { PSMedia.stop(layer.videos); layer.el.remove(); }, transitionMs() + 100);
+  }
+
+  function show(ref) {
+    const src = srcFor(ref);
+    const key = src ? `${ref.pid}:${ref.slide}` : '';
+    wantedKey = key;
+    if (current && current.key === key) return;
+    if (!key) { retire(current); current = null; return; }
+
+    const p = library.get(ref.pid);
+    const el = document.createElement('div');
+    el.className = 'layer';
+    el.style.transition = `opacity ${transitionMs()}ms ease`;
+    const box = document.createElement('div');
+    box.className = 'box';
+    const img = document.createElement('img');
+    img.alt = '';
+    box.append(img);
+    el.append(box);
+    const layer = { key, el, box, img, ref, videos: PSMedia.buildVideos(box, p, ref.slide) };
+    area.append(el);
+
     img.onload = () => {
-      if (wantedSrc !== src) return; // มีคำสั่งใหม่เข้ามาระหว่างโหลด
+      if (wantedKey !== key) { PSMedia.stop(layer.videos); el.remove(); return; } // มีคำสั่งใหม่ระหว่างโหลด
       const aspect = img.naturalWidth / img.naturalHeight;
       if (aspect && Math.abs(aspect - slideAspect) > 0.001) { slideAspect = aspect; layout(); }
-      back.src = src;
+      fitLayer(el);
       const swap = () => {
-        back.classList.add('on');
-        layers[front].classList.remove('on');
-        front = 1 - front;
-        shownSrc = src;
+        if (wantedKey !== key) { PSMedia.stop(layer.videos); el.remove(); return; }
+        const old = current;
+        current = layer;
+        el.classList.add('on');
+        retire(old);
+        syncMedia();
       };
-      if (back.decode) back.decode().then(swap, swap); else swap();
+      if (img.decode) img.decode().then(swap, swap); else swap();
     };
     img.onerror = () => console.warn('โหลดภาพไม่สำเร็จ', src);
     img.src = src;
   }
+
+  // ---------- วิดีโอ ----------
+  let audioBlocked = false;
+  function syncMedia() {
+    if (!current || !lastState) return;
+    const audio = settings.audio === true && !settings.blackout;
+    const volume = Math.max(0, Math.min(100, Number(settings.volume ?? 100))) / 100;
+    for (const el of current.videos) {
+      const ps = PSMedia.playStateFor(lastState, current.ref.pid, current.ref.slide, el._info.id);
+      PSMedia.sync(el, ps, {
+        audio, volume,
+        onBlocked: () => {
+          audioBlocked = true;
+          if (!inObs && !params.has('clean')) unmute.classList.add('on');
+        },
+      });
+    }
+  }
+  setInterval(syncMedia, 250);
+  unmute.addEventListener('click', () => {
+    audioBlocked = false;
+    unmute.classList.remove('on');
+    PSMedia.unlockAudio();
+    syncMedia();
+  });
+  document.addEventListener('click', () => { if (audioBlocked) unmute.click(); });
 
   function render() {
     if (!lastState) return;
@@ -161,7 +214,8 @@
     const transparent = String(settings.background).toLowerCase() === 'transparent';
     area.style.opacity = blackout ? '0' : '1';
     black.classList.toggle('on', blackout && !transparent);
-    show(srcFor(ref));
+    show(ref);
+    syncMedia();
     // โหลดล่วงหน้า 2 สไลด์ถัดไปและ 1 สไลด์ก่อนหน้า (ช่วยมากเมื่อใช้ผ่านอินเทอร์เน็ต)
     if (ref) [1, 2, -1].forEach((d) => preload({ pid: ref.pid, slide: ref.slide + d }));
   }
@@ -196,12 +250,14 @@
       status.classList.remove('on');
       ws.send(JSON.stringify({ type: 'hello', role: 'output', output: NAME }));
       report();
+      PSMedia.startClockSync(() => ws);
     };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.type === 'library') { library = new Map(msg.items.map((p) => [p.id, p])); render(); }
       else if (msg.type === 'state') { lastState = msg.state; render(); }
       else if (msg.type === 'identify' && (!msg.name || msg.name === NAME)) identify();
+      else if (msg.type === 'time') { PSMedia.onTime(msg); syncMedia(); }
     };
     ws.onclose = () => {
       if (!inObs && !params.has('clean')) status.classList.add('on'); // ภาพล่าสุดยังค้างอยู่บนจอ ไม่ดับ

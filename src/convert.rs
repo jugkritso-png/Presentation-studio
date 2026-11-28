@@ -8,16 +8,23 @@ use std::time::Duration;
 use tokio::process::Command;
 use tokio::sync::Mutex;
 
+use crate::model::VideoInfo;
+
 pub const OFFICE_EXT: &[&str] = &["ppt", "pptx", "pps", "ppsx", "pptm", "odp", "key"];
 pub const PDF_EXT: &[&str] = &["pdf"];
 pub const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp"];
+pub const VIDEO_EXT: &[&str] = &["mp4", "m4v", "webm", "mov", "mkv", "avi", "wmv", "mpg", "mpeg"];
+/// ชนิดที่เบราว์เซอร์เล่นได้ตรง ๆ ไม่ต้องแปลง
+const WEB_VIDEO_EXT: &[&str] = &["mp4", "m4v", "webm"];
+/// PPTX แบบ zip ที่อ่านวิดีโอได้
+const ZIP_OFFICE_EXT: &[&str] = &["pptx", "ppsx", "pptm"];
 
 pub fn accepted_ext() -> Vec<String> {
-    OFFICE_EXT.iter().chain(PDF_EXT).chain(IMAGE_EXT).map(|e| format!(".{e}")).collect()
+    OFFICE_EXT.iter().chain(PDF_EXT).chain(IMAGE_EXT).chain(VIDEO_EXT).map(|e| format!(".{e}")).collect()
 }
 
 pub fn is_accepted(ext: &str) -> bool {
-    OFFICE_EXT.contains(&ext) || PDF_EXT.contains(&ext) || IMAGE_EXT.contains(&ext)
+    OFFICE_EXT.contains(&ext) || PDF_EXT.contains(&ext) || IMAGE_EXT.contains(&ext) || VIDEO_EXT.contains(&ext)
 }
 
 pub struct ConvertResult {
@@ -26,11 +33,15 @@ pub struct ConvertResult {
     pub height: u32,
     pub slide_ext: String,
     pub thumb_ext: String,
+    pub videos: Vec<VideoInfo>,
+    pub warnings: Vec<String>,
 }
 
 pub struct Converter {
     pub soffice: Option<PathBuf>,
     pub pdftoppm: Option<PathBuf>,
+    pub ffmpeg: Option<PathBuf>,
+    pub ffprobe: Option<PathBuf>,
     /// LibreOffice ทำงานพร้อมกันหลาย instance ไม่ได้ดี จึงแปลงทีละไฟล์
     office_lock: Mutex<()>,
 }
@@ -49,7 +60,9 @@ impl Converter {
         let pdftoppm = std::env::var_os("PDFTOPPM_PATH")
             .map(PathBuf::from)
             .or_else(|| find_binary(&["pdftoppm"], &[]));
-        Self { soffice, pdftoppm, office_lock: Mutex::new(()) }
+        let ffmpeg = std::env::var_os("FFMPEG_PATH").map(PathBuf::from).or_else(|| find_binary(&["ffmpeg"], &[]));
+        let ffprobe = std::env::var_os("FFPROBE_PATH").map(PathBuf::from).or_else(|| find_binary(&["ffprobe"], &[]));
+        Self { soffice, pdftoppm, ffmpeg, ffprobe, office_lock: Mutex::new(()) }
     }
 
     pub async fn convert(&self, input: &Path, work_dir: &Path, width: u32) -> Result<ConvertResult, String> {
@@ -68,7 +81,14 @@ impl Converter {
                     .await
                     .map_err(|e| e.to_string())?;
             }
-            return Ok(ConvertResult { pages: 1, width: 0, height: 0, slide_ext: out_ext.clone(), thumb_ext: out_ext });
+            return Ok(ConvertResult {
+                pages: 1, width: 0, height: 0, slide_ext: out_ext.clone(), thumb_ext: out_ext,
+                videos: vec![], warnings: vec![],
+            });
+        }
+
+        if VIDEO_EXT.contains(&ext.as_str()) {
+            return self.standalone_video(input, &slides, width).await;
         }
 
         let pdf = if PDF_EXT.contains(&ext.as_str()) {
@@ -85,7 +105,123 @@ impl Converter {
             return Err("ไม่พบหน้าในเอกสาร".into());
         }
         let (w, h) = png_size(&slides.join("slide-1.png")).await.unwrap_or((0, 0));
-        Ok(ConvertResult { pages, width: w, height: h, slide_ext: ".png".into(), thumb_ext: ".jpg".into() })
+
+        // วิดีโอที่ฝังใน PPTX
+        let mut videos = Vec::new();
+        let mut warnings = Vec::new();
+        if ZIP_OFFICE_EXT.contains(&ext.as_str()) {
+            let (src, dir) = (input.to_path_buf(), slides.clone());
+            let found = tokio::task::spawn_blocking(move || crate::pptx::extract_videos(&src, &dir))
+                .await
+                .map_err(|e| e.to_string())?;
+            match found {
+                Ok((found, warns)) => {
+                    warnings.extend(warns);
+                    let mut prepared: Vec<(PathBuf, String, Option<f64>)> = Vec::new();
+                    for f in found.into_iter().filter(|f| f.slide <= pages) {
+                        // ไฟล์เดียวกันใช้หลายที่ แปลงครั้งเดียว
+                        let ready = match prepared.iter().find(|(p, _, _)| *p == f.path) {
+                            Some((_, file, dur)) => Some((file.clone(), *dur)),
+                            None => match self.prepare_video(&f.path, &slides, prepared.len() + 1).await {
+                                Ok((file, dur)) => {
+                                    prepared.push((f.path.clone(), file.clone(), dur));
+                                    Some((file, dur))
+                                }
+                                Err(e) => {
+                                    warnings.push(format!("สไลด์ {}: วิดีโอ \"{}\" {e}", f.slide, f.name));
+                                    None
+                                }
+                            },
+                        };
+                        if let Some((file, duration)) = ready {
+                            videos.push(VideoInfo {
+                                id: format!("v{}", videos.len() + 1),
+                                slide: f.slide,
+                                file,
+                                name: f.name,
+                                x: f.x, y: f.y, w: f.w, h: f.h,
+                                autoplay: f.autoplay,
+                                looped: f.looped,
+                                muted: f.muted,
+                                volume: f.volume,
+                                duration,
+                            });
+                        }
+                    }
+                    for (p, _, _) in &prepared {
+                        if p.exists() { let _ = tokio::fs::remove_file(p).await; }
+                    }
+                }
+                Err(e) => warnings.push(format!("อ่านวิดีโอในไฟล์ไม่ได้: {e}")),
+            }
+        }
+        Ok(ConvertResult { pages, width: w, height: h, slide_ext: ".png".into(), thumb_ext: ".jpg".into(), videos, warnings })
+    }
+
+    /// ไฟล์วิดีโอเดี่ยว: 1 สไลด์ = วิดีโอเต็มจอ, ภาพปกจากเฟรมแรก ๆ
+    async fn standalone_video(&self, input: &Path, slides: &Path, width: u32) -> Result<ConvertResult, String> {
+        let ffmpeg = self.ffmpeg.as_ref().ok_or("ไฟล์วิดีโอต้องใช้ ffmpeg — ติดตั้ง ffmpeg หรือกำหนด FFMPEG_PATH")?;
+        let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("bin").to_ascii_lowercase();
+        let raw = slides.join(format!("raw-video-1.{ext}"));
+        tokio::fs::copy(input, &raw).await.map_err(|e| e.to_string())?;
+        let (file, duration) = self.prepare_video(&raw, slides, 1).await?;
+        if raw.exists() { let _ = tokio::fs::remove_file(&raw).await; }
+        let video = slides.join(&file);
+        // ภาพปก: เฟรมที่ 0.5 วินาที (คลิปสั้นมากใช้เฟรมแรก)
+        let seek = if duration.unwrap_or(1.0) > 1.0 { "0.5" } else { "0" };
+        for (out, w) in [("slide-1.png", width), ("thumb-1.jpg", 400)] {
+            let mut cmd = Command::new(ffmpeg);
+            cmd.args(["-y", "-v", "error", "-ss", seek, "-i"]).arg(&video)
+                .args(["-frames:v", "1", "-vf", &format!("scale={w}:-2")]).arg(slides.join(out));
+            run(cmd, Duration::from_secs(120)).await?;
+        }
+        let (w, h) = png_size(&slides.join("slide-1.png")).await.unwrap_or((0, 0));
+        let name = input.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        Ok(ConvertResult {
+            pages: 1, width: w, height: h, slide_ext: ".png".into(), thumb_ext: ".jpg".into(),
+            videos: vec![VideoInfo {
+                id: "v1".into(), slide: 1, file, name,
+                x: 0.0, y: 0.0, w: 1.0, h: 1.0,
+                autoplay: true, looped: false, muted: false, volume: 1.0, duration,
+            }],
+            warnings: vec![],
+        })
+    }
+
+    /// ทำให้เบราว์เซอร์เล่นได้: MP4/WebM ใช้ตรง ๆ, ชนิดอื่นแปลงเป็น MP4 (H.264 + AAC) ด้วย ffmpeg
+    async fn prepare_video(&self, raw: &Path, slides: &Path, n: usize) -> Result<(String, Option<f64>), String> {
+        let ext = raw.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let file = if WEB_VIDEO_EXT.contains(&ext.as_str()) {
+            let file = format!("video-{n}.{ext}");
+            tokio::fs::rename(raw, slides.join(&file)).await.map_err(|e| e.to_string())?;
+            file
+        } else {
+            let ffmpeg = self.ffmpeg.as_ref().ok_or(format!(".{ext} เล่นในเบราว์เซอร์ไม่ได้ — ติดตั้ง ffmpeg เพื่อแปลงอัตโนมัติ"))?;
+            let file = format!("video-{n}.mp4");
+            let mut cmd = Command::new(ffmpeg);
+            cmd.args(["-y", "-v", "error", "-i"]).arg(raw).args([
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
+            ]).arg(slides.join(&file));
+            run(cmd, Duration::from_secs(3600)).await.map_err(|e| format!("แปลงเป็น MP4 ไม่สำเร็จ: {e}"))?;
+            println!("  ↻ แปลง .{ext} เป็น {file}");
+            file
+        };
+        let duration = self.probe_duration(&slides.join(&file)).await;
+        Ok((file, duration))
+    }
+
+    async fn probe_duration(&self, path: &Path) -> Option<f64> {
+        let ffprobe = self.ffprobe.as_ref()?;
+        let out = Command::new(ffprobe)
+            .args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"])
+            .arg(path)
+            .stdin(Stdio::null())
+            .output()
+            .await
+            .ok()?;
+        String::from_utf8_lossy(&out.stdout).trim().parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.0)
     }
 
     async fn office_to_pdf(&self, input: &Path, out_dir: &Path) -> Result<PathBuf, String> {

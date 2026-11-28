@@ -17,6 +17,8 @@ if-addrs = "0.13"
 rand = "0.9"
 hmac = "0.12"
 sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+roxmltree = "0.20"
 
 [profile.release]
 opt-level = 3

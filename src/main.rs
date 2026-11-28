@@ -8,6 +8,7 @@
 mod auth;
 mod convert;
 mod model;
+mod pptx;
 
 use axum::{
     body::{Body, Bytes},
@@ -218,6 +219,14 @@ fn load_state(cfg: &Config, studio: &mut Studio) {
         if let Ok(saved) = serde_json::from_str::<StudioState>(&text) {
             studio.state.program = saved.program;
             studio.state.preview = saved.preview;
+            studio.state.settings = saved.settings;
+            // วิดีโอที่ค้างจากครั้งก่อนเริ่มใหม่แบบหยุดรอ (ไม่เล่นต่อเองหลังรีสตาร์ท)
+            studio.state.media = saved.media.map(|mut m| {
+                for st in m.videos.values_mut() {
+                    st.playing = false;
+                }
+                m
+            });
             for (name, mut o) in saved.outputs {
                 o.test_pattern = false;
                 studio.state.outputs.insert(name, o);
@@ -230,6 +239,14 @@ fn load_state(cfg: &Config, studio: &mut Studio) {
             if key == 0 { studio.state.program = None } else { studio.state.preview = None }
         }
     }
+    let media_ok = match (&studio.state.media, &studio.state.program) {
+        (Some(m), Some(p)) => m.pid == p.pid && m.slide == p.slide,
+        _ => false,
+    };
+    if !media_ok {
+        studio.state.media = None;
+    }
+    studio.sync_media(now_ms() as i64);
 }
 
 // ---------------------------------------------------------------------------
@@ -242,6 +259,7 @@ const ASSETS: &[(&str, &str, &str)] = &[
     ("control.js", "text/javascript; charset=utf-8", include_str!("../public/control.js")),
     ("control.css", "text/css; charset=utf-8", include_str!("../public/control.css")),
     ("output.js", "text/javascript; charset=utf-8", include_str!("../public/output.js")),
+    ("media.js", "text/javascript; charset=utf-8", include_str!("../public/media.js")),
 ];
 
 fn html(body: &'static str) -> Response {
@@ -264,10 +282,11 @@ fn api_error(status: StatusCode, msg: impl Into<String>) -> Response {
 
 fn valid_media_file(file: &str) -> bool {
     let Some((stem, ext)) = file.rsplit_once('.') else { return false };
-    if !matches!(ext, "png" | "jpg" | "webp") {
-        return false;
-    }
-    let num = stem.strip_prefix("slide-").or_else(|| stem.strip_prefix("thumb-"));
+    let num = match ext {
+        "png" | "jpg" | "webp" => stem.strip_prefix("slide-").or_else(|| stem.strip_prefix("thumb-")),
+        "mp4" | "m4v" | "webm" => stem.strip_prefix("video-"),
+        _ => return false,
+    };
     num.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
@@ -299,7 +318,7 @@ async fn api_info(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers:
         return deny;
     }
     Json(json!({
-        "capabilities": { "soffice": app.conv.soffice.is_some(), "pdftoppm": app.conv.pdftoppm.is_some() },
+        "capabilities": { "soffice": app.conv.soffice.is_some(), "pdftoppm": app.conv.pdftoppm.is_some(), "ffmpeg": app.conv.ffmpeg.is_some() },
         "accepted": convert::accepted_ext(),
         "addresses": lan_addresses(),
         "port": app.cfg.port,
@@ -486,6 +505,8 @@ async fn api_upload(
             slide_ext: None,
             thumb_ext: None,
             convert_ms: None,
+            videos: vec![],
+            warnings: vec![],
         };
         app.studio.lock().unwrap().library.insert(id.clone(), meta.clone());
         app.save_meta(&meta).await;
@@ -519,6 +540,16 @@ async fn process_presentation(app: Shared, id: String, source: PathBuf) {
                 meta.slide_ext = Some(r.slide_ext);
                 meta.thumb_ext = Some(r.thumb_ext);
                 meta.convert_ms = Some(started.elapsed().as_millis() as u64);
+                meta.videos = r.videos;
+                if convert::VIDEO_EXT.contains(&meta.kind.as_str()) {
+                    for v in &mut meta.videos {
+                        v.name = meta.original_name.clone();
+                    }
+                }
+                for w in &r.warnings {
+                    eprintln!("  ⚠ {w}");
+                }
+                meta.warnings = r.warnings;
                 println!("✔ แปลง \"{}\" สำเร็จ {} หน้า ({} ms)", meta.original_name, meta.pages, started.elapsed().as_millis());
             }
             Err(e) => {
@@ -705,6 +736,11 @@ fn on_ws_message(app: &Shared, key: u64, text: &str) {
             send_to(app, key, &app.state_msg());
             app.broadcast_clients();
         }
+        // ซิงก์นาฬิกา: จอปลายทางวัดเวลาไป-กลับเพื่อหาเวลาเซิร์ฟเวอร์ที่แม่นยำ
+        Some("time") => {
+            let t0 = msg.get("t0").cloned().unwrap_or(Value::Null);
+            send_to(app, key, &json!({ "type": "time", "t0": t0, "server": now_ms() }));
+        }
         Some("report") => {
             if let Some(c) = app.clients.lock().unwrap().get_mut(&key) {
                 c.size = msg.get("size").and_then(Value::as_str).map(|s| s.chars().take(32).collect());
@@ -724,9 +760,17 @@ fn on_ws_message(app: &Shared, key: u64, text: &str) {
                 send_to(app, key, &json!({ "type": "error", "error": "กรุณาเข้าสู่ระบบ" }));
                 return;
             }
-            let outcome = app.studio.lock().unwrap().handle_command(&msg);
+            let outcome = app.studio.lock().unwrap().handle_command(&msg, now_ms() as i64);
             match outcome {
                 CmdOutcome::Nothing => {}
+                CmdOutcome::LibraryChanged(pid) => {
+                    let meta = app.studio.lock().unwrap().library.get(&pid).cloned();
+                    if let Some(meta) = meta {
+                        let app2 = app.clone();
+                        tokio::spawn(async move { app2.save_meta(&meta).await });
+                    }
+                    app.broadcast_library();
+                }
                 CmdOutcome::StateChanged => {
                     app.persist();
                     app.broadcast_state();
@@ -831,6 +875,7 @@ async fn main() {
     let mark = |ok: bool| if ok { "พร้อม" } else { "ไม่พบ ✘" };
     println!("  LibreOffice (PPT/PPTX): {}", mark(app.conv.soffice.is_some()));
     println!("  pdftoppm (PDF):         {}", mark(app.conv.pdftoppm.is_some()));
+    println!("  ffmpeg (วิดีโอ):         {}", mark(app.conv.ffmpeg.is_some()));
     if app.auth.enabled() {
         println!("  🔒 เปิดระบบล็อกอิน · ลิงก์จอ output ต้องมี ?t={}", app.auth.output_token);
     } else {
