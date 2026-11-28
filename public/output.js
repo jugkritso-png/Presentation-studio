@@ -8,7 +8,7 @@
   const params = new URLSearchParams(location.search);
   const overrides = {};
   for (const [k, v] of params) {
-    if (k === 'clean') continue;
+    if (k === 'clean' || k === 't' || k === 'key') continue; // ไม่ใช่ค่าการแสดงผล
     overrides[k] = v === 'true' ? true : v === 'false' ? false : (v !== '' && !isNaN(v) ? Number(v) : v);
   }
   document.title = `Output: ${NAME}`;
@@ -118,6 +118,8 @@
   }
 
   function preload(ref) {
+    const p = library.get(ref.pid);
+    if (!p || ref.slide < 1 || ref.slide > p.pages) return;
     const src = srcFor(ref);
     if (src) { const i = new Image(); i.src = src; }
   }
@@ -160,7 +162,8 @@
     area.style.opacity = blackout ? '0' : '1';
     black.classList.toggle('on', blackout && !transparent);
     show(srcFor(ref));
-    if (ref) preload({ pid: ref.pid, slide: ref.slide + 1 });
+    // โหลดล่วงหน้า 2 สไลด์ถัดไปและ 1 สไลด์ก่อนหน้า (ช่วยมากเมื่อใช้ผ่านอินเทอร์เน็ต)
+    if (ref) [1, 2, -1].forEach((d) => preload({ pid: ref.pid, slide: ref.slide + d }));
   }
 
   // ---------- Identify ----------

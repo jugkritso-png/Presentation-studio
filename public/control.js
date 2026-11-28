@@ -4,9 +4,7 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
-  const params = new URLSearchParams(location.search);
-  let accessKey = params.get('key') || safeGet('ps.key') || '';
-  if (params.get('key')) safeSet('ps.key', accessKey);
+  const toLogin = () => { location.href = '/login'; };
 
   let library = new Map();
   let state = null;
@@ -52,16 +50,13 @@
     ws.onopen = () => {
       retry = 0;
       conn.className = 'conn ok'; connText.textContent = 'เชื่อมต่อแล้ว';
-      ws.send(JSON.stringify({ type: 'hello', role: 'control', key: accessKey }));
+      ws.send(JSON.stringify({ type: 'hello', role: 'control' }));
     };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       switch (msg.type) {
         case 'welcome':
-          if (!msg.authed) {
-            const k = prompt('ใส่ Access key สำหรับควบคุม');
-            if (k) { accessKey = k; safeSet('ps.key', k); ws.close(); }
-          }
+          if (!msg.authed) toLogin();
           break;
         case 'library': library = new Map(msg.items.map((p) => [p.id, p])); renderLibrary(); renderThumbs(); renderMonitors(); renderOutputs(); break;
         case 'state': state = msg.state; renderAll(); break;
@@ -71,6 +66,8 @@
     };
     ws.onclose = () => {
       conn.className = 'conn bad'; connText.textContent = 'ขาดการเชื่อมต่อ — กำลังเชื่อมต่อใหม่…';
+      // session หมดอายุ → กลับไปหน้าเข้าสู่ระบบ
+      fetch('/api/info').then((r) => { if (r.status === 401) toLogin(); }).catch(() => {});
       setTimeout(connect, Math.min(5000, 500 * 2 ** retry++));
     };
   }
@@ -196,7 +193,8 @@
   }
 
   function outputUrl(name) {
-    return `${location.protocol}//${serverHost}/output/${encodeURIComponent(name)}`;
+    const base = publicUrl || `${location.protocol}//${serverHost}`;
+    return `${base}/output/${encodeURIComponent(name)}${outputToken ? `?t=${encodeURIComponent(outputToken)}` : ''}`;
   }
 
   function buildOutputCard(name) {
@@ -282,9 +280,10 @@
   async function api(method, url, body) {
     const res = await fetch(url, {
       method,
-      headers: { 'x-access-key': accessKey, ...(body ? { 'content-type': 'application/json' } : {}) },
+      headers: body ? { 'content-type': 'application/json' } : {},
       body: body ? JSON.stringify(body) : undefined,
     });
+    if (res.status === 401) toLogin();
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
     return res.json();
   }
@@ -309,10 +308,10 @@
     files.forEach((f) => fd.append('files', f, f.name));
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/presentations');
-    xhr.setRequestHeader('x-access-key', accessKey);
     xhr.upload.onprogress = (e) => { if (e.lengthComputable) bar.style.width = (e.loaded / e.total * 100) + '%'; };
     xhr.onload = () => {
       row.remove();
+      if (xhr.status === 401) return toLogin();
       if (xhr.status >= 200 && xhr.status < 300) {
         const created = JSON.parse(xhr.responseText);
         if (created[0]) { browseId = created[0].id; safeSet('ps.browse', browseId); renderLibrary(); renderThumbs(); }
@@ -375,7 +374,14 @@
   // ---------- Server info ----------
   // ถ้าเปิดหน้าควบคุมผ่าน localhost ให้ลิงก์ output ใช้ IP ใน LAN เพื่อให้เครื่องอื่นเปิดได้
   let serverHost = location.host;
-  fetch('/api/info').then((r) => r.json()).then((info) => {
+  let publicUrl = '';
+  let outputToken = '';
+  fetch('/api/info').then((r) => { if (r.status === 401) { toLogin(); throw new Error('auth'); } return r.json(); }).then((info) => {
+    outputToken = info.outputToken || '';
+    // เปิดจากลิงก์สาธารณะอยู่แล้วให้ใช้โดเมนนั้น ถ้าเปิดใน LAN ใช้ IP ในวง LAN
+    if (info.publicUrl && !/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname)) publicUrl = info.publicUrl;
+    document.getElementById('logoutForm').hidden = !info.authEnabled;
+    renderOutputs();
     if (/^(localhost|127\.)/.test(location.hostname) && info.addresses.length) {
       serverHost = `${info.addresses[0]}:${location.port || info.port}`;
       renderOutputs();

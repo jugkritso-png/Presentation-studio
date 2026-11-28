@@ -5,6 +5,7 @@
 //!  /output/stream  หน้าแสดงผลสำหรับ Live streaming (OBS Browser Source / vMix Web Input)
 //!  /ws             WebSocket ซิงก์สถานะแบบเรียลไทม์
 
+mod auth;
 mod convert;
 mod model;
 
@@ -12,13 +13,15 @@ use axum::{
     body::{Body, Bytes},
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        ConnectInfo, DefaultBodyLimit, Multipart, Path as UrlPath, Query, Request, State,
+        ConnectInfo, DefaultBodyLimit, Form, Multipart, Path as UrlPath, Query, Request, State,
     },
-    http::{header, HeaderMap, HeaderValue, StatusCode},
-    response::{IntoResponse, Response},
-    routing::{get, patch},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Redirect, Response},
+    routing::{get, patch, post},
     Json, Router,
 };
+use auth::Access;
 use futures_util::{SinkExt, StreamExt};
 use model::{CmdOutcome, Meta, OutputSettings, Studio, StudioState};
 use serde::Deserialize;
@@ -46,9 +49,12 @@ struct Config {
     pres_dir: PathBuf,
     upload_dir: PathBuf,
     state_file: PathBuf,
+    data_dir: PathBuf,
     slide_width: u32,
     max_upload_bytes: usize,
-    access_key: Option<String>,
+    password: Option<String>,
+    output_token: Option<String>,
+    public_url: Option<String>,
 }
 
 impl Config {
@@ -63,7 +69,10 @@ impl Config {
             state_file: data.join("state.json"),
             slide_width: env("SLIDE_WIDTH").and_then(|v| v.parse().ok()).unwrap_or(1920),
             max_upload_bytes: env("MAX_UPLOAD_MB").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1024) * 1024 * 1024,
-            access_key: env("ACCESS_KEY"),
+            password: env("ADMIN_PASSWORD").or_else(|| env("ACCESS_KEY")),
+            output_token: env("OUTPUT_TOKEN"),
+            public_url: env("PUBLIC_URL").map(|u| u.trim_end_matches('/').to_string()),
+            data_dir: data,
         }
     }
 }
@@ -85,12 +94,13 @@ struct Client {
     ip: String,
     since: u64,
     size: Option<String>,
-    authed: bool,
+    access: Access,
     tx: mpsc::UnboundedSender<Message>,
 }
 
 struct App {
     cfg: Config,
+    auth: auth::Auth,
     conv: convert::Converter,
     studio: Mutex<Studio>,
     clients: Mutex<HashMap<u64, Client>>,
@@ -164,13 +174,16 @@ impl App {
         }
     }
 
-    fn key_ok(&self, headers: &HeaderMap, query_key: Option<&str>) -> bool {
-        match &self.cfg.access_key {
-            None => true,
-            Some(k) => {
-                headers.get("x-access-key").and_then(|v| v.to_str().ok()) == Some(k.as_str())
-                    || query_key == Some(k.as_str())
-            }
+    fn access(&self, headers: &HeaderMap, q: &KeyQuery) -> Access {
+        self.auth.access(headers, q.key.as_deref(), q.t.as_deref())
+    }
+
+    /// คืน Some(response ปฏิเสธ) ถ้าสิทธิ์ไม่พอ
+    fn require(&self, headers: &HeaderMap, q: &KeyQuery, need: Access) -> Option<Response> {
+        if self.access(headers, q) >= need {
+            None
+        } else {
+            Some(api_error(StatusCode::UNAUTHORIZED, "กรุณาเข้าสู่ระบบ"))
         }
     }
 
@@ -224,6 +237,7 @@ fn load_state(cfg: &Config, studio: &mut Studio) {
 // ---------------------------------------------------------------------------
 const CONTROL_HTML: &str = include_str!("../public/control.html");
 const OUTPUT_HTML: &str = include_str!("../public/output.html");
+const LOGIN_HTML: &str = include_str!("../public/login.html");
 const ASSETS: &[(&str, &str, &str)] = &[
     ("control.js", "text/javascript; charset=utf-8", include_str!("../public/control.js")),
     ("control.css", "text/css; charset=utf-8", include_str!("../public/control.css")),
@@ -257,7 +271,15 @@ fn valid_media_file(file: &str) -> bool {
     num.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-async fn media(State(app): State<Shared>, UrlPath((id, file)): UrlPath<(String, String)>, req: Request) -> Response {
+async fn media(
+    State(app): State<Shared>,
+    UrlPath((id, file)): UrlPath<(String, String)>,
+    Query(q): Query<KeyQuery>,
+    req: Request,
+) -> Response {
+    if let Some(deny) = app.require(req.headers(), &q, Access::Output) {
+        return deny;
+    }
     if !app.studio.lock().unwrap().library.contains_key(&id) || !valid_media_file(&file) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -272,27 +294,132 @@ async fn media(State(app): State<Shared>, UrlPath((id, file)): UrlPath<(String, 
     }
 }
 
-async fn api_info(State(app): State<Shared>) -> Json<Value> {
+async fn api_info(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers: HeaderMap) -> Response {
+    if let Some(deny) = app.require(&headers, &q, Access::Admin) {
+        return deny;
+    }
     Json(json!({
         "capabilities": { "soffice": app.conv.soffice.is_some(), "pdftoppm": app.conv.pdftoppm.is_some() },
         "accepted": convert::accepted_ext(),
         "addresses": lan_addresses(),
         "port": app.cfg.port,
-        "keyRequired": app.cfg.access_key.is_some(),
+        "authEnabled": app.auth.enabled(),
+        // โทเคนใส่ในลิงก์ output เฉพาะเมื่อเปิดระบบล็อกอิน
+        "outputToken": if app.auth.enabled() { Some(app.auth.output_token.clone()) } else { None },
+        "publicUrl": app.cfg.public_url,
     }))
+    .into_response()
 }
 
-async fn api_list(State(app): State<Shared>) -> Json<Value> {
-    Json(json!(app.studio.lock().unwrap().library_list()))
+async fn api_list(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers: HeaderMap) -> Response {
+    if let Some(deny) = app.require(&headers, &q, Access::Output) {
+        return deny;
+    }
+    Json(json!(app.studio.lock().unwrap().library_list())).into_response()
 }
 
-async fn api_state(State(app): State<Shared>) -> Json<Value> {
-    Json(json!(&app.studio.lock().unwrap().state))
+async fn api_state(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers: HeaderMap) -> Response {
+    if let Some(deny) = app.require(&headers, &q, Access::Output) {
+        return deny;
+    }
+    Json(json!(&app.studio.lock().unwrap().state)).into_response()
 }
 
 #[derive(Deserialize)]
 struct KeyQuery {
     key: Option<String>,
+    t: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Pages & login
+// ---------------------------------------------------------------------------
+async fn control_page(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers: HeaderMap) -> Response {
+    if app.access(&headers, &q) < Access::Admin {
+        return Redirect::to("/login").into_response();
+    }
+    html(CONTROL_HTML)
+}
+
+async fn output_page(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers: HeaderMap) -> Response {
+    if app.access(&headers, &q) == Access::None {
+        let body = "<!doctype html><meta charset=utf-8><body style=\"background:#000;color:#ccc;font:16px system-ui;padding:24px\">\
+            ลิงก์นี้ต้องมีโทเคน <code>?t=…</code> — คัดลอกลิงก์ของจอจากหน้าควบคุม</body>";
+        return (StatusCode::UNAUTHORIZED, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response();
+    }
+    let mut res = html(OUTPUT_HTML);
+    // จำโทเคนไว้ในคุกกี้ เพื่อให้ภาพสไลด์และ WebSocket ของจอนี้ผ่านสิทธิ์โดยไม่ต้องแก้ทุกลิงก์
+    if let Some(t) = q.t.as_deref().filter(|t| app.auth.is_output_token(t)) {
+        let c = auth::set_cookie(auth::OUTPUT_COOKIE, t, 365 * 86400, auth::is_https(&headers));
+        if let Ok(v) = HeaderValue::from_str(&c) {
+            res.headers_mut().append(header::SET_COOKIE, v);
+        }
+    }
+    res
+}
+
+async fn login_page(State(app): State<Shared>) -> Response {
+    if !app.auth.enabled() {
+        return Redirect::to("/").into_response();
+    }
+    html(LOGIN_HTML)
+}
+
+#[derive(Deserialize)]
+struct LoginForm {
+    password: String,
+}
+
+async fn login_submit(
+    State(app): State<Shared>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Form(form): Form<LoginForm>,
+) -> Response {
+    if !app.auth.enabled() {
+        return Redirect::to("/").into_response();
+    }
+    let ip = auth::client_ip(&headers, &addr.ip().to_canonical().to_string());
+    if app.auth.locked_out(&ip) {
+        return Redirect::to("/login?e=locked").into_response();
+    }
+    if !app.auth.check_password(&form.password) {
+        app.auth.record_fail(&ip);
+        eprintln!("⚠ ล็อกอินไม่สำเร็จจาก {ip}");
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        return Redirect::to("/login?e=1").into_response();
+    }
+    app.auth.clear_fails(&ip);
+    let (value, max_age) = app.auth.new_session();
+    let c = auth::set_cookie(auth::SESSION_COOKIE, &value, max_age, auth::is_https(&headers));
+    let mut res = Redirect::to("/").into_response();
+    if let Ok(v) = HeaderValue::from_str(&c) {
+        res.headers_mut().append(header::SET_COOKIE, v);
+    }
+    res
+}
+
+async fn logout(headers: HeaderMap) -> Response {
+    let c = auth::set_cookie(auth::SESSION_COOKIE, "", 0, auth::is_https(&headers));
+    let mut res = Redirect::to("/login").into_response();
+    if let Ok(v) = HeaderValue::from_str(&c) {
+        res.headers_mut().append(header::SET_COOKIE, v);
+    }
+    res
+}
+
+/// Header ความปลอดภัย + กันคำสั่งข้ามเว็บ (CSRF) สำหรับ POST/PATCH/DELETE
+async fn security(req: Request, next: Next) -> Response {
+    let mutating = matches!(*req.method(), Method::POST | Method::PATCH | Method::DELETE | Method::PUT);
+    if mutating && !auth::same_origin(req.headers()) {
+        return api_error(StatusCode::FORBIDDEN, "คำขอมาจากเว็บอื่น");
+    }
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert("referrer-policy", HeaderValue::from_static("same-origin"));
+    h.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    res
 }
 
 async fn api_upload(
@@ -301,8 +428,8 @@ async fn api_upload(
     headers: HeaderMap,
     mut multipart: Multipart,
 ) -> Response {
-    if !app.key_ok(&headers, q.key.as_deref()) {
-        return api_error(StatusCode::UNAUTHORIZED, "ต้องใช้ access key");
+    if let Some(deny) = app.require(&headers, &q, Access::Admin) {
+        return deny;
     }
     let mut created: Vec<Meta> = Vec::new();
     loop {
@@ -418,8 +545,8 @@ async fn api_rename(
     headers: HeaderMap,
     Json(body): Json<RenameBody>,
 ) -> Response {
-    if !app.key_ok(&headers, q.key.as_deref()) {
-        return api_error(StatusCode::UNAUTHORIZED, "ต้องใช้ access key");
+    if let Some(deny) = app.require(&headers, &q, Access::Admin) {
+        return deny;
     }
     let meta = {
         let mut studio = app.studio.lock().unwrap();
@@ -440,8 +567,8 @@ async fn api_delete(
     Query(q): Query<KeyQuery>,
     headers: HeaderMap,
 ) -> Response {
-    if !app.key_ok(&headers, q.key.as_deref()) {
-        return api_error(StatusCode::UNAUTHORIZED, "ต้องใช้ access key");
+    if let Some(deny) = app.require(&headers, &q, Access::Admin) {
+        return deny;
     }
     let changed = {
         let mut studio = app.studio.lock().unwrap();
@@ -467,17 +594,22 @@ async fn ws_upgrade(
     ws: WebSocketUpgrade,
     State(app): State<Shared>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<KeyQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let ip = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.split(',').next().unwrap_or("").trim().to_string())
-        .unwrap_or_else(|| addr.ip().to_canonical().to_string());
-    ws.on_upgrade(move |socket| client_loop(app, socket, ip))
+    // กันเว็บอื่นเปิด WebSocket โดยอาศัยคุกกี้ของผู้ใช้
+    if !auth::same_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let access = app.access(&headers, &q);
+    if access == Access::None {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let ip = auth::client_ip(&headers, &addr.ip().to_canonical().to_string());
+    ws.on_upgrade(move |socket| client_loop(app, socket, ip, access))
 }
 
-async fn client_loop(app: Shared, socket: WebSocket, ip: String) {
+async fn client_loop(app: Shared, socket: WebSocket, ip: String, access: Access) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
     let key = app.next_client.fetch_add(1, Ordering::Relaxed);
@@ -490,7 +622,7 @@ async fn client_loop(app: Shared, socket: WebSocket, ip: String) {
             ip,
             since: now_ms(),
             size: None,
-            authed: app.cfg.access_key.is_none(),
+            access,
             tx,
         },
     );
@@ -546,12 +678,12 @@ fn on_ws_message(app: &Shared, key: u64, text: &str) {
                 let Some(c) = clients.get_mut(&key) else { return };
                 c.role = if is_control { Role::Control } else { Role::Output };
                 c.output = (!is_control).then(|| output.clone());
-                if let (Some(k), Some(given)) = (&app.cfg.access_key, msg.get("key").and_then(Value::as_str)) {
-                    if k == given {
-                        c.authed = true;
+                if let Some(given) = msg.get("key").and_then(Value::as_str) {
+                    if app.auth.check_password(given) {
+                        c.access = Access::Admin;
                     }
                 }
-                (c.id.clone(), c.authed)
+                (c.id.clone(), c.access == Access::Admin)
             };
             if !is_control && model::valid_output_name(&output) {
                 let added = {
@@ -583,13 +715,13 @@ fn on_ws_message(app: &Shared, key: u64, text: &str) {
             let (is_control, authed) = {
                 let clients = app.clients.lock().unwrap();
                 let Some(c) = clients.get(&key) else { return };
-                (c.role == Role::Control, c.authed)
+                (c.role == Role::Control, c.access == Access::Admin)
             };
             if !is_control {
                 return;
             }
             if !authed {
-                send_to(app, key, &json!({ "type": "error", "error": "ต้องใช้ access key" }));
+                send_to(app, key, &json!({ "type": "error", "error": "กรุณาเข้าสู่ระบบ" }));
                 return;
             }
             let outcome = app.studio.lock().unwrap().handle_command(&msg);
@@ -630,7 +762,14 @@ async fn main() {
     let mut studio = Studio { library: load_library(&cfg), ..Default::default() };
     load_state(&cfg, &mut studio);
 
+    if cfg.public_url.is_some() && cfg.password.is_none() {
+        eprintln!("✘ ตั้ง PUBLIC_URL แล้วต้องตั้ง ADMIN_PASSWORD ด้วย (ไม่อย่างนั้นใครก็ควบคุมจอได้จากอินเทอร์เน็ต)");
+        std::process::exit(1);
+    }
+    let auth = auth::Auth::load(&cfg.data_dir, cfg.password.clone(), cfg.output_token.clone());
+
     let app: Shared = Arc::new(App {
+        auth,
         conv: convert::Converter::detect(),
         studio: Mutex::new(studio),
         clients: Mutex::new(HashMap::new()),
@@ -654,8 +793,10 @@ async fn main() {
 
     let upload_limit = app.cfg.max_upload_bytes;
     let router = Router::new()
-        .route("/", get(|| async { html(CONTROL_HTML) }))
-        .route("/output/{name}", get(|| async { html(OUTPUT_HTML) }))
+        .route("/", get(control_page))
+        .route("/login", get(login_page).post(login_submit))
+        .route("/logout", post(logout))
+        .route("/output/{name}", get(output_page))
         .route("/static/{file}", get(static_asset))
         .route("/media/{id}/{file}", get(media))
         .route("/api/info", get(api_info))
@@ -666,6 +807,7 @@ async fn main() {
         )
         .route("/api/presentations/{id}", patch(api_rename).delete(api_delete))
         .route("/ws", get(ws_upgrade))
+        .layer(middleware::from_fn(security))
         .with_state(app.clone());
 
     let addr = format!("{}:{}", app.cfg.host, app.cfg.port);
@@ -689,8 +831,13 @@ async fn main() {
     let mark = |ok: bool| if ok { "พร้อม" } else { "ไม่พบ ✘" };
     println!("  LibreOffice (PPT/PPTX): {}", mark(app.conv.soffice.is_some()));
     println!("  pdftoppm (PDF):         {}", mark(app.conv.pdftoppm.is_some()));
-    if app.cfg.access_key.is_some() {
-        println!("  🔒 เปิดใช้ ACCESS_KEY สำหรับหน้าควบคุม");
+    if app.auth.enabled() {
+        println!("  🔒 เปิดระบบล็อกอิน · ลิงก์จอ output ต้องมี ?t={}", app.auth.output_token);
+    } else {
+        println!("  ⚠ ยังไม่ได้ตั้ง ADMIN_PASSWORD — ใครในวง LAN ก็ควบคุมได้ (ห้ามเปิดออกอินเทอร์เน็ตแบบนี้)");
+    }
+    if let Some(u) = &app.cfg.public_url {
+        println!("  🌐 ลิงก์สาธารณะ: {u}/");
     }
     println!();
 

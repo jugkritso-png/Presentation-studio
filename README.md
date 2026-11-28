@@ -87,24 +87,78 @@ cargo build --release
 /output/stream?clean=1        # ซ่อนข้อความแนะนำ/สถานะทั้งหมด
 ```
 
+## ใช้งานจากที่ไหนก็ได้ผ่านอินเทอร์เน็ต
+
+เซิร์ฟเวอร์ยังรันอยู่ที่เครื่องในสตูดิโอ แล้วเปิดให้เข้าจากนอกสตูดิโอผ่าน **Cloudflare Tunnel** (มี HTTPS ให้อัตโนมัติ ไม่ต้องตั้ง port-forward ที่ router)
+
+### 1. ตั้งรหัสผ่านก่อนเสมอ
+
+```bash
+ADMIN_PASSWORD='รหัสที่เดายาก' PUBLIC_URL=https://studio.example.com ./presentation-studio
+```
+
+- หน้าควบคุมจะต้องเข้าสู่ระบบ (จำการล็อกอินไว้ 30 วัน)
+- ลิงก์ของจอ output จะมีโทเคนลับต่อท้าย เช่น `https://studio.example.com/output/stream?t=…` คัดลอกได้จากการ์ด Output ในหน้าควบคุม ใส่ลิงก์นี้ใน OBS / vMix ได้เลย โทเคนนี้ดูภาพได้อย่างเดียว สั่งงานไม่ได้
+- ถ้าตั้ง `PUBLIC_URL` แต่ไม่ได้ตั้งรหัสผ่าน เซิร์ฟเวอร์จะไม่ยอมเริ่ม
+
+### 2. เปิด tunnel
+
+ติดตั้ง `cloudflared` (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) แล้วเลือกแบบใดแบบหนึ่ง
+
+**ทดลองเร็ว ไม่ต้องมีบัญชี** (ได้ลิงก์สุ่ม `*.trycloudflare.com` เปลี่ยนทุกครั้งที่เปิดใหม่)
+
+```bash
+cloudflared tunnel --url http://localhost:3000
+```
+
+**ใช้จริง โดเมนของตัวเอง** (ต้องมีบัญชี Cloudflare และโดเมนที่อยู่ใน Cloudflare)
+
+```bash
+cloudflared tunnel login
+cloudflared tunnel create studio
+cloudflared tunnel route dns studio studio.example.com
+cloudflared tunnel run --url http://localhost:3000 studio
+```
+
+> ทางเลือกอื่น: ถ้าใช้กันในทีมอย่างเดียว ใช้ **Tailscale** เป็นวง LAN ส่วนตัวผ่านอินเทอร์เน็ตได้ โดยไม่ต้องเปิดเว็บสู่สาธารณะ
+
+### ความปลอดภัยที่มีให้
+
+- ล็อกอินด้วยรหัสผ่าน คุกกี้ `HttpOnly` + `SameSite=Lax` + `Secure` เมื่อใช้ผ่าน HTTPS
+- ใส่รหัสผิด 10 ครั้งใน 15 นาที ระบบจะล็อก IP นั้นไว้
+- กันเว็บอื่นแอบสั่งงาน (ตรวจ `Origin` ทุกคำสั่งและ WebSocket)
+- เปลี่ยน `ADMIN_PASSWORD` แล้วทุกเครื่องต้องล็อกอินใหม่
+- เปลี่ยนโทเคนจอ: ตั้ง `OUTPUT_TOKEN` ใหม่ หรือลบ `outputToken` ใน `data/secret.json` แล้วรีสตาร์ท (ต้องอัปเดตลิงก์ใน OBS ด้วย)
+- เครื่องมือภายนอก (Companion / สคริปต์) ส่ง header `x-access-key: <รหัสผ่าน>` ได้
+
+### ข้อจำกัดเมื่อใช้ผ่านอินเทอร์เน็ต
+
+- Cloudflare แบบฟรีรับไฟล์อัปโหลดได้ไม่เกิน **100 MB** ต่อครั้ง ไฟล์ใหญ่กว่านั้นให้อัปโหลดจากในวง LAN ของสตูดิโอ
+- จอ output โหลดสไลด์ล่วงหน้า 2 หน้าถัดไป ถ้าเน็ตช้ามากการกดข้ามหลายหน้าติดกันอาจเห็นภาพช้าลง
+- ภาพที่ส่งเข้าจอ LED ควรเปิดจากเครื่องในวง LAN เสมอ (ใช้อินเทอร์เน็ตเฉพาะการควบคุม/สตรีมจากที่อื่น) เพื่อไม่ให้จอดับถ้าเน็ตหลุด
+
 ## การตั้งค่าเซิร์ฟเวอร์ (Environment variables)
 
 | ตัวแปร | ค่าเริ่มต้น | คำอธิบาย |
 |---|---|---|
 | `PORT` | `3000` | พอร์ต HTTP |
-| `HOST` | `0.0.0.0` | IP ที่ให้บริการ |
-| `DATA_DIR` | `./data` | โฟลเดอร์เก็บไฟล์และสถานะ |
+| `HOST` | `0.0.0.0` | IP ที่ให้บริการ (ใช้ `127.0.0.1` ถ้าให้เข้าผ่าน tunnel อย่างเดียว) |
+| `DATA_DIR` | `./data` | โฟลเดอร์เก็บไฟล์ สถานะ และ `secret.json` |
+| `ADMIN_PASSWORD` | _(ไม่มี)_ | รหัสผ่านหน้าควบคุม ถ้าไม่ตั้ง ใครในวง LAN ก็ควบคุมได้ (`ACCESS_KEY` แบบเดิมยังใช้ได้) |
+| `PUBLIC_URL` | _(ไม่มี)_ | ลิงก์สาธารณะ เช่น `https://studio.example.com` ใช้สร้างลิงก์จอ output |
+| `OUTPUT_TOKEN` | _(สุ่มให้)_ | โทเคนในลิงก์จอ output |
 | `SLIDE_WIDTH` | `1920` | ความกว้างภาพสไลด์ (ตั้ง `3840` สำหรับจอ 4K / LED ขนาดใหญ่) |
 | `MAX_UPLOAD_MB` | `1024` | ขนาดไฟล์สูงสุด |
-| `ACCESS_KEY` | _(ไม่มี)_ | ถ้ากำหนด หน้าควบคุมต้องเปิดด้วย `/?key=<ค่า>` (หน้า Output ไม่ต้องใช้) |
 | `SOFFICE_PATH` / `PDFTOPPM_PATH` | _(ค้นหาอัตโนมัติ)_ | ระบุตำแหน่งโปรแกรมเอง |
 
 ## โครงสร้างโปรเจกต์
 
 ```
 src/main.rs          เซิร์ฟเวอร์ HTTP + WebSocket (axum/tokio), อัปโหลด, คลังไฟล์
+src/auth.rs          ล็อกอิน, โทเคนจอ output, กันเดารหัส/CSRF (มี unit test)
 src/model.rs         สถานะ Program/Preview/Outputs และคำสั่งควบคุม (มี unit test)
 src/convert.rs       แปลงไฟล์ (LibreOffice → PDF → PNG ด้วย pdftoppm)
+public/login.html    หน้าเข้าสู่ระบบ
 public/control.*     หน้าควบคุม (ฝังเข้าไฟล์โปรแกรมตอน build)
 public/output.*      หน้าแสดงผล LED / Stream (ฝังเข้าไฟล์โปรแกรมตอน build)
 data/                ไฟล์ที่อัปโหลดและสถานะ (สร้างอัตโนมัติ)
@@ -115,4 +169,3 @@ data/                ไฟล์ที่อัปโหลดและสถ�
 - แก้ไฟล์ใน `public/` แล้วต้อง `cargo build` ใหม่ เพราะหน้าเว็บถูกฝังในโปรแกรม
 - PPT จะถูกแปลงเป็นภาพนิ่ง — แอนิเมชัน/วิดีโอในสไลด์จะไม่เล่น (ให้แยกส่งวิดีโอผ่านสวิตเชอร์แทน)
 - การแสดงผลของ PPTX ขึ้นกับ LibreOffice และฟอนต์ในเครื่อง ถ้าต้องการให้ตรงต้นฉบับที่สุด ให้ Export เป็น PDF จาก PowerPoint
-- ออกแบบมาใช้ในวง LAN ของสตูดิโอ ถ้าเปิดสู่อินเทอร์เน็ตควรตั้ง `ACCESS_KEY` และใช้ reverse proxy ที่มี HTTPS
