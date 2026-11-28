@@ -8,7 +8,7 @@
 ```
                 ┌───────────────────────────┐
  PPT/PPTX/PDF ─▶│  Presentation Studio      │──▶ /output/led    ──▶ HDMI ─▶ LED Processor ─▶ จอ LED
-   (อัปโหลด)     │  (Node.js + LibreOffice)  │──▶ /output/stream ──▶ OBS / vMix ─▶ YouTube / Facebook Live
+   (อัปโหลด)     │  (Rust + LibreOffice)     │──▶ /output/stream ──▶ OBS / vMix ─▶ YouTube / Facebook Live
                 └────────────▲──────────────┘
                              │ WebSocket (ซิงก์แบบเรียลไทม์)
                      หน้าควบคุม (Operator)  /
@@ -28,21 +28,28 @@
 
 ## ติดตั้ง
 
-ต้องมี
+เซิร์ฟเวอร์เขียนด้วย **Rust** ได้โปรแกรมไฟล์เดียว (~2 MB) ที่ฝังหน้าเว็บไว้ในตัว ใช้หน่วยความจำประมาณ 5 MB ไม่ต้องลง Node.js
+
+ต้องมีในเครื่องเซิร์ฟเวอร์
 
 | โปรแกรม | ใช้ทำอะไร | ติดตั้ง |
 |---|---|---|
-| Node.js 18+ | รันเซิร์ฟเวอร์ | https://nodejs.org |
 | LibreOffice | แปลง PPT/PPTX → PDF | Ubuntu: `sudo apt install libreoffice-impress` · macOS: `brew install --cask libreoffice` · Windows: ติดตั้งจาก libreoffice.org |
 | Poppler (`pdftoppm`) | แปลง PDF → ภาพ | Ubuntu: `sudo apt install poppler-utils` · macOS: `brew install poppler` · Windows: poppler for Windows แล้วเพิ่มโฟลเดอร์ `bin` ใน PATH |
 
 > แนะนำให้ติดตั้งฟอนต์ที่ใช้ในสไลด์ (เช่น TH Sarabun, Noto Sans Thai) บนเครื่องเซิร์ฟเวอร์ด้วย เพื่อให้ PPT แสดงผลตรงกับต้นฉบับ
 > หรือส่งออกเป็น PDF จาก PowerPoint ก่อนอัปโหลด เพื่อความแม่นยำ 100%
 
+### Build (ต้องมี Rust 1.80+ จาก https://rustup.rs เฉพาะเครื่องที่ build)
+
 ```bash
-npm install
-npm start
+cargo build --release
+./target/release/presentation-studio        # Windows: target\release\presentation-studio.exe
 ```
+
+นำไฟล์ `target/release/presentation-studio` ไปวางเครื่องไหนก็ได้ที่ระบบปฏิบัติการเดียวกัน แล้วรันได้เลย (โฟลเดอร์ `data/` จะถูกสร้างข้างที่รัน)
+
+ทดสอบ: `cargo test`
 
 เซิร์ฟเวอร์จะแสดงลิงก์ทั้งหมด เช่น
 
@@ -95,15 +102,17 @@ npm start
 ## โครงสร้างโปรเจกต์
 
 ```
-server.js            เซิร์ฟเวอร์ HTTP + WebSocket, จัดการสถานะ/คลังไฟล์
-lib/converter.js     แปลงไฟล์ (LibreOffice → PDF → PNG ด้วย pdftoppm)
-public/control.*     หน้าควบคุม (Operator)
-public/output.*      หน้าแสดงผล (LED / Stream)
+src/main.rs          เซิร์ฟเวอร์ HTTP + WebSocket (axum/tokio), อัปโหลด, คลังไฟล์
+src/model.rs         สถานะ Program/Preview/Outputs และคำสั่งควบคุม (มี unit test)
+src/convert.rs       แปลงไฟล์ (LibreOffice → PDF → PNG ด้วย pdftoppm)
+public/control.*     หน้าควบคุม (ฝังเข้าไฟล์โปรแกรมตอน build)
+public/output.*      หน้าแสดงผล LED / Stream (ฝังเข้าไฟล์โปรแกรมตอน build)
 data/                ไฟล์ที่อัปโหลดและสถานะ (สร้างอัตโนมัติ)
 ```
 
 ## ข้อจำกัด
 
+- แก้ไฟล์ใน `public/` แล้วต้อง `cargo build` ใหม่ เพราะหน้าเว็บถูกฝังในโปรแกรม
 - PPT จะถูกแปลงเป็นภาพนิ่ง — แอนิเมชัน/วิดีโอในสไลด์จะไม่เล่น (ให้แยกส่งวิดีโอผ่านสวิตเชอร์แทน)
 - การแสดงผลของ PPTX ขึ้นกับ LibreOffice และฟอนต์ในเครื่อง ถ้าต้องการให้ตรงต้นฉบับที่สุด ให้ Export เป็น PDF จาก PowerPoint
 - ออกแบบมาใช้ในวง LAN ของสตูดิโอ ถ้าเปิดสู่อินเทอร์เน็ตควรตั้ง `ACCESS_KEY` และใช้ reverse proxy ที่มี HTTPS
