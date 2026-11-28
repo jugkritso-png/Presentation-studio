@@ -66,6 +66,17 @@
       </label>
     </div>
 
+    <div class="rd-bar" id="rdBar" hidden>
+      <button type="button" class="rd-bar-info" title="เปิดแท็บ Rundown">
+        <span class="rd-dot" id="rdBarDot" aria-hidden="true"></span>
+        <span class="rd-bar-text"><b id="rdBarNow"></b><small id="rdBarWho"></small></span>
+      </button>
+      <span class="rd-timer" id="rdBarTimer" role="timer" aria-label="เวลาที่เหลือของช่วงนี้">--:--</span>
+      <span class="rd-bar-next" id="rdBarNext"></span>
+      <button type="button" class="ibtn" id="rdHold" aria-pressed="false" aria-label="พักเวลา" title="พักเวลา (H)"></button>
+      <button type="button" class="btn primary rd-gobtn" id="rdGo" title="ไปช่วงถัดไป (G)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l13 8-13 8z" fill="currentColor"/></svg>GO<kbd>G</kbd></button>
+    </div>
+
     <div class="panel media-panel" id="mediaPanel" hidden>
       <div class="panel-head">
         <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/></svg><span id="mediaTitle">วิดีโอ</span></h2>
@@ -76,11 +87,30 @@
 
     <div class="panel slides-panel">
       <div class="panel-head">
-        <h2 id="browseTitle">สไลด์</h2>
-        <div class="hint" id="thumbHint">คลิก = เตรียม (Preview) · ดับเบิลคลิก = ออกอากาศ</div>
+        <div class="seg panel-tabs" id="panelTabs" role="tablist" aria-label="มุมมองแผง">
+          <button type="button" role="tab" data-tab="slides" aria-selected="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>สไลด์</button>
+          <button type="button" role="tab" data-tab="rundown" aria-selected="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>Rundown</button>
+        </div>
+        <h2 id="browseTitle" class="tab-slides">สไลด์</h2>
+        <div class="hint tab-slides" id="thumbHint">คลิก = เตรียม (Preview) · ดับเบิลคลิก = ออกอากาศ</div>
       </div>
-      <div class="pl-bar" id="plBar" hidden></div>
-      <div class="thumbs" id="thumbs"><div class="placeholder">เลือกงานนำเสนอจากคลังทางซ้าย</div></div>
+      <div class="pl-bar tab-slides" id="plBar" hidden></div>
+      <div class="thumbs tab-slides" id="thumbs"><div class="placeholder">เลือกงานนำเสนอจากคลังทางซ้าย</div></div>
+      <div class="rundown tab-rundown" id="rundownPane">
+        <div class="rd-head">
+          <input id="rdTitle" class="rd-show" maxlength="200" placeholder="ชื่องาน" aria-label="ชื่องาน">
+          <label class="rd-start">เริ่ม<input id="rdStart" type="time" aria-label="เวลาเริ่มงานตามแผน"></label>
+          <span class="rd-summary" id="rdSummary" role="status"></span>
+        </div>
+        <ol class="rd-list" id="rdList"></ol>
+        <div class="placeholder rd-empty" id="rdEmpty">ยังไม่มีช่วงในลำดับรายการ — เพิ่มช่วงจากงานในคลัง หรือช่วงพูดเปล่า</div>
+        <div class="rd-foot">
+          <button type="button" class="btn small" id="rdAddSel"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>เพิ่มงานที่เลือก</button>
+          <button type="button" class="btn small" id="rdAddBlank"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>เพิ่มช่วงพูด</button>
+          <span class="grow"></span>
+          <button type="button" class="btn small" id="rdReset" title="ล้างเวลาที่บันทึก เริ่มนับใหม่"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"/></svg>เริ่มนับใหม่</button>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -189,5 +219,6 @@
 
 <script src="/static/media.js"></script>
 <script src="/static/control.js"></script>
+<script src="/static/rundown.js"></script>
 </body>
 </html>

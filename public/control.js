@@ -70,9 +70,9 @@
         case 'welcome':
           if (!msg.authed) toLogin();
           break;
-        case 'library': library = new Map(msg.items.map((p) => [p.id, p])); renderLibrary(); renderThumbs(); renderMonitors(); renderOutputs(); renderMedia(); break;
+        case 'library': library = new Map(msg.items.map((p) => [p.id, p])); renderLibrary(); renderThumbs(); renderMonitors(); renderOutputs(); renderMedia(); if (window.PSRundown) PSRundown.render(); break;
         case 'time': PSMedia.onTime(msg); break;
-        case 'state': state = msg.state; renderAll(); break;
+        case 'state': state = msg.state; renderAll(); if (window.PSRundown) PSRundown.render(); break;
         case 'clients': clients = msg.clients; renderOutputs(); break;
         case 'error': toast(msg.error); break;
       }
@@ -339,7 +339,7 @@
         title: p.originalName,
         draggable: !p.playlist && p.status === 'ready',
         ondragstart: (e) => { e.dataTransfer.setData('application/x-ps-pid', p.id); e.dataTransfer.effectAllowed = 'copy'; },
-        onclick: () => { browseId = p.id; safeSet('ps.browse', p.id); renderLibrary(); renderThumbs(); if (isPhone()) setView('control'); },
+        onclick: () => { browseId = p.id; safeSet('ps.browse', p.id); renderLibrary(); renderThumbs(); if (window.PSRundown) PSRundown.render(); if (isPhone()) setView('control'); },
         ondblclick: () => rename(p),
       },
       thumb,
@@ -764,6 +764,8 @@
     else if (k === 'End') cmd('last');
     else if (k === 'b' || k === 'B' || k === '.') toggleBlackAll();
     else if (k === 'p' || k === 'P') cmd('media', { op: 'toggle' });
+    else if ((k === 'g' || k === 'G') && window.PSRundown) PSRundown.go();
+    else if ((k === 'h' || k === 'H') && window.PSRundown) PSRundown.hold();
     else handled = false;
     if (handled) e.preventDefault();
   });
@@ -797,6 +799,12 @@
       el('span', { class: c.pdftoppm ? '' : 'no' }, `PDF: ${c.pdftoppm ? '✔ poppler' : '✘ ไม่พบ pdftoppm'}`), ' · ',
       el('span', { class: c.ffmpeg ? '' : 'no' }, `วิดีโอ: ${c.ffmpeg ? '✔ ffmpeg' : '✘ ไม่พบ ffmpeg'}`));
   }).catch(() => {});
+
+  // ให้ rundown.js ใช้ร่วม
+  window.PSControl = {
+    cmd, el, iconBtn, toast,
+    state: () => state, library: () => library, browseId: () => browseId,
+  };
 
   connect();
 })();
