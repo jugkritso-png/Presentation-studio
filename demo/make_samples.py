@@ -46,8 +46,10 @@ prs = Presentation()
 prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
 
 
-def slide(title, subtitle="", bullets=()):
+def slide(title, subtitle="", bullets=(), notes=""):
     s = prs.slides.add_slide(prs.slide_layouts[6])
+    if notes:
+        s.notes_slide.notes_text_frame.text = notes  # โน้ตผู้พูด (แสดงบนจอผู้พูด)
     s.background.fill.solid()
     s.background.fill.fore_color.rgb = BG
     bar = s.shapes.add_shape(1, Inches(0.8), Inches(1.0), Inches(0.15), Inches(1.1))
@@ -67,11 +69,15 @@ def slide(title, subtitle="", bullets=()):
     return s
 
 
-slide("Presentation Studio", "ระบบนำเสนอสำหรับงานสตูดิโอ · จอ LED + Live Stream")
-slide("ทำอะไรได้บ้าง", "", ["เปิด PPTX / PDF / วิดีโอ", "ส่งภาพไปจอ LED และ OBS / vMix", "เล่นวิดีโอตรงกันทุกจอ", "Playlist และลิงก์จากแหล่งอื่น"])
-s3 = slide("วิดีโอในสไลด์", "กด ถัดไป เพื่อเล่นวิดีโอ (แบบ PowerPoint)", ["ตำแหน่งตรงกับในไฟล์", "จอ LED กับสตรีมเล่นเฟรมเดียวกัน"])
+slide("Presentation Studio", "ระบบนำเสนอสำหรับงานสตูดิโอ · จอ LED + Live Stream",
+      notes="สวัสดีทุกคน แนะนำตัวสั้น ๆ\nบอกหัวข้อวันนี้: ส่งภาพขึ้นจอ LED และไลฟ์พร้อมกัน")
+slide("ทำอะไรได้บ้าง", "", ["เปิด PPTX / PDF / วิดีโอ", "ส่งภาพไปจอ LED และ OBS / vMix", "เล่นวิดีโอตรงกันทุกจอ", "Playlist และลิงก์จากแหล่งอื่น"],
+      notes="• เน้นว่าเปิดไฟล์ได้ทุกแบบ\n• ชี้ไปที่จอ LED ด้านหลัง\n• ส่งต่อไปสไลด์วิดีโอ")
+s3 = slide("วิดีโอในสไลด์", "กด ถัดไป เพื่อเล่นวิดีโอ (แบบ PowerPoint)", ["ตำแหน่งตรงกับในไฟล์", "จอ LED กับสตรีมเล่นเฟรมเดียวกัน"],
+           notes="• กดถัดไปเพื่อเล่นวิดีโอ\n• รอวิดีโอเล่นจบก่อนพูดต่อ")
 s3.shapes.add_movie(clip, Inches(7.0), Inches(2.6), Inches(5.6), Inches(3.15), poster_frame_image=poster, mime_type="video/mp4")
 slide("สลับจอได้อิสระ", "", ["Blackout / Freeze ทีละจอ", "PIP ซ้อนบนกล้องในสตรีม", "Test pattern สำหรับจัดจอ LED"])
-slide("ขอบคุณ", "ลองเปิด Playlist “ช่วงพักเบรก” และหน้าเว็บ “ผลโหวตสด” ในคลัง")
+slide("ขอบคุณ", "ลองเปิด Playlist “ช่วงพักเบรก” และหน้าเว็บ “ผลโหวตสด” ในคลัง",
+      notes="ขอบคุณ แล้วเชิญเข้าช่วงถาม-ตอบ")
 prs.save(os.path.join(out, "ตัวอย่างงานนำเสนอ.pptx"))
 print("สร้างไฟล์ตัวอย่างใน", out)

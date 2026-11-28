@@ -35,6 +35,8 @@ pub struct ConvertResult {
     pub thumb_ext: String,
     pub videos: Vec<VideoInfo>,
     pub warnings: Vec<String>,
+    /// โน้ตผู้พูดต่อหน้า (ว่างถ้าไม่มี)
+    pub notes: Vec<String>,
 }
 
 pub struct Converter {
@@ -85,7 +87,7 @@ impl Converter {
             }
             return Ok(ConvertResult {
                 pages: 1, width: 0, height: 0, slide_ext: out_ext.clone(), thumb_ext: out_ext,
-                videos: vec![], warnings: vec![],
+                videos: vec![], warnings: vec![], notes: vec![],
             });
         }
 
@@ -111,14 +113,17 @@ impl Converter {
         // วิดีโอที่ฝังใน PPTX
         let mut videos = Vec::new();
         let mut warnings = Vec::new();
+        let mut notes = Vec::new();
         if ZIP_OFFICE_EXT.contains(&ext.as_str()) {
             let (src, dir) = (input.to_path_buf(), slides.clone());
             let found = tokio::task::spawn_blocking(move || crate::pptx::extract_videos(&src, &dir))
                 .await
                 .map_err(|e| e.to_string())?;
             match found {
-                Ok((found, warns)) => {
+                Ok((found, warns, found_notes)) => {
                     warnings.extend(warns);
+                    notes = found_notes;
+                    notes.truncate(pages as usize);
                     let mut prepared: Vec<(PathBuf, String, Option<f64>)> = Vec::new();
                     for f in found.into_iter().filter(|f| f.slide <= pages) {
                         // ไฟล์เดียวกันใช้หลายที่ แปลงครั้งเดียว
@@ -157,7 +162,7 @@ impl Converter {
                 Err(e) => warnings.push(format!("อ่านวิดีโอในไฟล์ไม่ได้: {e}")),
             }
         }
-        Ok(ConvertResult { pages, width: w, height: h, slide_ext: ".png".into(), thumb_ext: ".jpg".into(), videos, warnings })
+        Ok(ConvertResult { pages, width: w, height: h, slide_ext: ".png".into(), thumb_ext: ".jpg".into(), videos, warnings, notes })
     }
 
     /// ไฟล์วิดีโอเดี่ยว: 1 สไลด์ = วิดีโอเต็มจอ, ภาพปกจากเฟรมแรก ๆ
@@ -187,6 +192,7 @@ impl Converter {
                 autoplay: true, looped: false, muted: false, volume: 1.0, duration,
             }],
             warnings: vec![],
+            notes: vec![],
         })
     }
 

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -236,7 +237,39 @@ fn read_entry(zip: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Option<St
 }
 
 /// แตกวิดีโอทั้งหมดใน PPTX ออกมาไว้ที่ `out_dir/raw-video-N.ext`
-pub fn extract_videos(pptx: &Path, out_dir: &Path) -> Result<(Vec<FoundVideo>, Vec<String>), String> {
+/// โน้ตผู้พูดของสไลด์: ข้อความในกล่อง body ของ notesSlide (ย่อหน้าละบรรทัด)
+pub fn parse_notes(xml: &str) -> String {
+    let Ok(doc) = Document::parse(xml) else { return String::new() };
+    let mut lines: Vec<String> = Vec::new();
+    for sp in doc.descendants().filter(|n| n.tag_name().name() == "sp") {
+        let is_body = sp
+            .descendants()
+            .find(|n| n.tag_name().name() == "ph")
+            .is_some_and(|ph| ph.attribute("type") == Some("body"));
+        if !is_body {
+            continue;
+        }
+        for p in sp.descendants().filter(|n| n.tag_name().name() == "p" && n.tag_name().namespace() == Some(NS_A)) {
+            let mut line = String::new();
+            for n in p.descendants() {
+                match n.tag_name().name() {
+                    "t" => line.push_str(n.text().unwrap_or("")),
+                    "br" => line.push('\n'),
+                    _ => {}
+                }
+            }
+            lines.push(line.trim_end().to_string());
+        }
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    let text = lines.join("\n");
+    text.trim_start_matches('\n').chars().take(8000).collect()
+}
+
+/// วิดีโอ คำเตือน และโน้ตผู้พูด (index 0 = หน้า 1) ของไฟล์ PPTX
+pub fn extract_videos(pptx: &Path, out_dir: &Path) -> Result<(Vec<FoundVideo>, Vec<String>, Vec<String>), String> {
     let file = std::fs::File::open(pptx).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("อ่านไฟล์ PPTX ไม่ได้: {e}"))?;
     let mut warnings = Vec::new();
@@ -259,6 +292,7 @@ pub fn extract_videos(pptx: &Path, out_dir: &Path) -> Result<(Vec<FoundVideo>, V
     let mut found = Vec::new();
     let mut extracted: HashMap<String, PathBuf> = HashMap::new();
     let mut visible = 0u32;
+    let mut notes: Vec<String> = Vec::new();
     for rid in slide_rids {
         let Some((target, _)) = pres_rels.get(&rid) else { continue };
         let slide_path = resolve("ppt", target);
@@ -271,12 +305,20 @@ pub fn extract_videos(pptx: &Path, out_dir: &Path) -> Result<(Vec<FoundVideo>, V
             continue;
         }
         visible += 1;
+        let (dir, fname) = slide_path.rsplit_once('/').unwrap_or(("", &slide_path));
+        let slide_rels = rels(&read_entry(&mut zip, &format!("{dir}/_rels/{fname}.rels")).unwrap_or_default());
+        let note = slide_rels
+            .values()
+            .find(|(t, ext)| !ext && t.contains("notesSlide"))
+            .and_then(|(t, _)| read_entry(&mut zip, &resolve(dir, t)))
+            .map(|x| parse_notes(&x))
+            .unwrap_or_default();
+        notes.resize(visible as usize - 1, String::new());
+        notes.push(note);
         let shapes = parse_slide_videos(&xml);
         if shapes.is_empty() {
             continue;
         }
-        let (dir, fname) = slide_path.rsplit_once('/').unwrap_or(("", &slide_path));
-        let slide_rels = rels(&read_entry(&mut zip, &format!("{dir}/_rels/{fname}.rels")).unwrap_or_default());
         let timing = parse_timing(&xml);
         for s in shapes {
             let Some((target, external)) = slide_rels.get(&s.rel_id) else { continue };
@@ -323,7 +365,10 @@ pub fn extract_videos(pptx: &Path, out_dir: &Path) -> Result<(Vec<FoundVideo>, V
             });
         }
     }
-    Ok((found, warnings))
+    if notes.iter().all(String::is_empty) {
+        notes.clear();
+    }
+    Ok((found, warnings, notes))
 }
 
 #[cfg(test)]
@@ -368,6 +413,17 @@ mod tests {
         // ในกลุ่ม: off 1000 + 10*2 = 1020, ขนาด 50*2 = 100
         assert_eq!((v[1].x, v[1].y, v[1].w, v[1].h), (1020.0, 1040.0, 100.0, 100.0));
         assert_eq!(v[2].name, "alt");
+    }
+
+    #[test]
+    fn reads_speaker_notes() {
+        let xml = r#"<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="2" name="img"/><p:cNvSpPr/><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr></p:sp>
+          <p:sp><p:nvSpPr><p:cNvPr id="3" name="notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+            <p:txBody><a:p><a:r><a:t>รอวิดีโอ</a:t></a:r><a:r><a:t>จบก่อน</a:t></a:r></a:p><a:p><a:r><a:t>บรรทัด 2</a:t></a:r><a:br/><a:r><a:t>ต่อ</a:t></a:r></a:p><a:p/></p:txBody></p:sp>
+          <p:sp><p:nvSpPr><p:cNvPr id="4" name="num"/><p:cNvSpPr/><p:nvPr><p:ph type="sldNum"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>5</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:notes>"#;
+        assert_eq!(parse_notes(xml), "รอวิดีโอจบก่อน\nบรรทัด 2\nต่อ");
     }
 
     #[test]

@@ -116,6 +116,7 @@ enum Role {
     Unknown,
     Control,
     Output,
+    Presenter,
 }
 
 struct Client {
@@ -187,7 +188,7 @@ impl App {
             .map(|c| {
                 json!({
                     "id": c.id,
-                    "role": match c.role { Role::Control => "control", Role::Output => "output", Role::Unknown => "unknown" },
+                    "role": match c.role { Role::Control => "control", Role::Output => "output", Role::Presenter => "presenter", Role::Unknown => "unknown" },
                     "output": c.output, "ip": c.ip, "since": c.since, "size": c.size,
                 })
             })
@@ -260,6 +261,7 @@ fn load_state(cfg: &Config, studio: &mut Studio) {
             studio.state.preview = saved.preview;
             studio.state.settings = saved.settings;
             studio.state.rundown = saved.rundown;
+            studio.state.message = saved.message;
             let lib = &studio.library;
             for it in studio.state.rundown.items.iter_mut() {
                 if it.pid.as_ref().is_some_and(|p| !lib.contains_key(p)) {
@@ -301,12 +303,14 @@ fn load_state(cfg: &Config, studio: &mut Studio) {
 const CONTROL_HTML: &str = include_str!("../public/control.html");
 const OUTPUT_HTML: &str = include_str!("../public/output.html");
 const LOGIN_HTML: &str = include_str!("../public/login.html");
+const PRESENTER_HTML: &str = include_str!("../public/presenter.html");
 const ASSETS: &[(&str, &str, &str)] = &[
     ("control.js", "text/javascript; charset=utf-8", include_str!("../public/control.js")),
     ("control.css", "text/css; charset=utf-8", include_str!("../public/control.css")),
     ("output.js", "text/javascript; charset=utf-8", include_str!("../public/output.js")),
     ("media.js", "text/javascript; charset=utf-8", include_str!("../public/media.js")),
     ("rundown.js", "text/javascript; charset=utf-8", include_str!("../public/rundown.js")),
+    ("presenter.js", "text/javascript; charset=utf-8", include_str!("../public/presenter.js")),
 ];
 
 fn html(body: &'static str) -> Response {
@@ -408,15 +412,24 @@ async fn control_page(State(app): State<Shared>, Query(q): Query<KeyQuery>, head
 }
 
 async fn output_page(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers: HeaderMap) -> Response {
-    if app.access(&headers, &q) == Access::None {
+    screen_page(&app, &q, &headers, OUTPUT_HTML)
+}
+
+/// จอผู้พูด: สิทธิ์เหมือนจอ output (โทเคน ?t=)
+async fn presenter_page(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers: HeaderMap) -> Response {
+    screen_page(&app, &q, &headers, PRESENTER_HTML)
+}
+
+fn screen_page(app: &Shared, q: &KeyQuery, headers: &HeaderMap, page: &'static str) -> Response {
+    if app.access(headers, q) == Access::None {
         let body = "<!doctype html><meta charset=utf-8><body style=\"background:#000;color:#ccc;font:16px system-ui;padding:24px\">\
             ลิงก์นี้ต้องมีโทเคน <code>?t=…</code> — คัดลอกลิงก์ของจอจากหน้าควบคุม</body>";
         return (StatusCode::UNAUTHORIZED, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response();
     }
-    let mut res = html(OUTPUT_HTML);
+    let mut res = html(page);
     // จำโทเคนไว้ในคุกกี้ เพื่อให้ภาพสไลด์และ WebSocket ของจอนี้ผ่านสิทธิ์โดยไม่ต้องแก้ทุกลิงก์
     if let Some(t) = q.t.as_deref().filter(|t| app.auth.is_output_token(t)) {
-        let c = auth::set_cookie(auth::OUTPUT_COOKIE, t, 365 * 86400, auth::is_https(&headers));
+        let c = auth::set_cookie(auth::OUTPUT_COOKIE, t, 365 * 86400, auth::is_https(headers));
         if let Ok(v) = HeaderValue::from_str(&c) {
             res.headers_mut().append(header::SET_COOKIE, v);
         }
@@ -553,7 +566,7 @@ async fn api_upload(
             thumb_ext: None,
             convert_ms: None,
             videos: vec![],
-            warnings: vec![],
+            warnings: vec![], notes: vec![],
             playlist: None,
             link: None,
             rev: 0,
@@ -608,6 +621,7 @@ async fn process_presentation(app: Shared, id: String, source: PathBuf) {
                 meta.thumb_ext = Some(r.thumb_ext);
                 meta.convert_ms = Some(started.elapsed().as_millis() as u64);
                 meta.videos = r.videos;
+                meta.notes = r.notes;
                 meta.rev += 1;
                 if convert::VIDEO_EXT.contains(&meta.kind.as_str()) {
                     for v in &mut meta.videos {
@@ -692,7 +706,7 @@ fn new_meta(id: &str, name: &str, kind: &str, status: &str, link: Option<links::
         thumb_ext: None,
         convert_ms: None,
         videos: vec![],
-        warnings: vec![],
+        warnings: vec![], notes: vec![],
         playlist: None,
         link,
         rev: 0,
@@ -1115,7 +1129,7 @@ async fn api_create_playlist(
             thumb_ext: None,
             convert_ms: None,
             videos: vec![],
-            warnings: vec![],
+            warnings: vec![], notes: vec![],
             playlist: Some(model::PlaylistDef { items, ..Default::default() }),
             link: None,
             rev: 0,
@@ -1269,7 +1283,9 @@ fn on_ws_message(app: &Shared, key: u64, text: &str) {
     let Ok(msg) = serde_json::from_str::<Value>(text) else { return };
     match msg.get("type").and_then(Value::as_str) {
         Some("hello") => {
-            let is_control = msg.get("role").and_then(Value::as_str) == Some("control");
+            let role_name = msg.get("role").and_then(Value::as_str);
+            let is_control = role_name == Some("control");
+            let is_presenter = role_name == Some("presenter");
             let output: String = msg
                 .get("output")
                 .and_then(Value::as_str)
@@ -1280,8 +1296,8 @@ fn on_ws_message(app: &Shared, key: u64, text: &str) {
             let (id, authed) = {
                 let mut clients = app.clients.lock().unwrap();
                 let Some(c) = clients.get_mut(&key) else { return };
-                c.role = if is_control { Role::Control } else { Role::Output };
-                c.output = (!is_control).then(|| output.clone());
+                c.role = if is_control { Role::Control } else if is_presenter { Role::Presenter } else { Role::Output };
+                c.output = (!is_control && !is_presenter).then(|| output.clone());
                 if let Some(given) = msg.get("key").and_then(Value::as_str) {
                     if app.auth.check_password(given) {
                         c.access = Access::Admin;
@@ -1289,7 +1305,7 @@ fn on_ws_message(app: &Shared, key: u64, text: &str) {
                 }
                 (c.id.clone(), c.access == Access::Admin)
             };
-            if !is_control && model::valid_output_name(&output) {
+            if !is_control && !is_presenter && model::valid_output_name(&output) {
                 let added = {
                     let mut studio = app.studio.lock().unwrap();
                     if studio.state.outputs.contains_key(&output) {
@@ -1463,6 +1479,7 @@ async fn main() {
         .route("/login", get(login_page).post(login_submit))
         .route("/logout", post(logout))
         .route("/output/{name}", get(output_page))
+        .route("/presenter", get(presenter_page))
         .route("/static/{file}", get(static_asset))
         .route("/media/{id}/{file}", get(media))
         .route("/api/info", get(api_info))

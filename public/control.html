@@ -117,10 +117,34 @@
   <!-- Outputs -->
   <aside class="panel outputs">
     <div class="panel-head"><h2>Outputs</h2></div>
+    <div class="pres-card" id="presCard">
+      <div class="out-head">
+        <span class="out-dot" id="presDot"></span>
+        <b class="pres-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 20h10M12 16v4M7 8h6M7 11h4"/></svg>จอผู้พูด</b>
+        <span class="out-clients" id="presClients">ยังไม่มีจอเชื่อมต่อ</span>
+      </div>
+      <form class="pres-msg" id="presForm">
+        <input id="presMsg" maxlength="300" placeholder="ข้อความถึงผู้พูด" aria-label="ข้อความถึงผู้พูด" autocomplete="off">
+        <button type="submit" class="btn small primary" title="ส่งข้อความขึ้นจอผู้พูด"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12l16-8-6 16-3-7z"/></svg>ส่ง</button>
+        <button type="button" class="btn icon small" id="presClear" title="ลบข้อความจากจอผู้พูด" aria-label="ลบข้อความ"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </form>
+      <div class="pres-presets" id="presPresets">
+        <button type="button" class="chip">เหลือ 2 นาที</button>
+        <button type="button" class="chip">กรุณาสรุป</button>
+        <button type="button" class="chip">ช้าลงหน่อย</button>
+        <button type="button" class="chip">เกินเวลาแล้ว</button>
+      </div>
+      <div class="out-url">
+        <input readonly class="url" id="presUrl" aria-label="ลิงก์จอผู้พูด">
+        <button class="btn icon small" id="presCopy" type="button" title="คัดลอกลิงก์" aria-label="คัดลอกลิงก์จอผู้พูด"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>
+        <a class="btn small" target="_blank" rel="noopener" id="presOpen" title="เปิดในแท็บใหม่"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>เปิด</a>
+      </div>
+    </div>
     <div id="outputs"></div>
     <div class="help">
       <b>วิธีต่อจอ</b>
       <p><b>จอ LED:</b> เปิดลิงก์ <code>/output/led</code> ในเบราว์เซอร์บนจอที่ต่อเข้า LED processor แล้วกด <kbd>F</kbd> เพื่อเต็มจอ</p>
+      <p><b>จอผู้พูด:</b> เปิดลิงก์ <code>/presenter</code> บนจอมอนิเตอร์หน้าเวที เห็นสไลด์ถัดไป โน้ตผู้พูด เวลาที่เหลือ และข้อความจากผู้ควบคุม</p>
       <p><b>Live Stream:</b> ใน OBS เพิ่ม <i>Browser Source</i> (หรือ vMix: <i>Web Browser</i> input) ใส่ลิงก์ <code>/output/stream</code> ขนาด 1920×1080</p>
     </div>
   </aside>
