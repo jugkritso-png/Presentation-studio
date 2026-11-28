@@ -158,18 +158,6 @@ body.dragging .drop { border-color: var(--accent); color: var(--text); backgroun
 
 .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #2b303b; color: var(--text); padding: 8px 16px; border-radius: 6px; z-index: 100; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
 
-@media (max-width: 1200px) {
-  .layout { grid-template-columns: 240px 1fr; }
-  .outputs { grid-column: 1 / -1; }
-  #outputs { flex-direction: row; flex-wrap: wrap; }
-  .out-card { flex: 1 1 320px; }
-}
-@media (max-width: 760px) {
-  .layout { grid-template-columns: 1fr; padding: 8px; }
-  .monitors { grid-template-columns: 1fr; }
-  .topbar { flex-wrap: wrap; }
-  .btn.big, .btn.take { padding: 10px 14px; }
-}
 
 /* ---------- วิดีโอ ---------- */
 .screen .vbox { position: absolute; pointer-events: none; }
@@ -242,3 +230,177 @@ body.dragging .drop { border-color: var(--accent); color: var(--text); backgroun
 .opt small { color: var(--muted); font-size: 12px; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; }
 [hidden] { display: none !important; }
+
+/* =====================================================================
+   รองรับทุกขนาดจอและทุกอุปกรณ์
+   - จอใหญ่ (> 1200px): 3 คอลัมน์ เต็มหน้าจอ แต่ละแผงเลื่อนในตัว
+   - แท็บเล็ต / แล็ปท็อปเล็ก (761–1200px): 2 คอลัมน์ เลื่อนทั้งหน้า Outputs อยู่ด้านล่าง
+   - มือถือ (≤ 760px): แถบแท็บด้านล่าง (คลัง / ควบคุม / จอ) ปุ่มใหญ่สำหรับนิ้ว
+   ===================================================================== */
+html { -webkit-text-size-adjust: 100%; }
+button, .thumb, .lib-item, .tabbar, .mtrack, label { touch-action: manipulation; } /* ไม่ซูมเมื่อแตะสองครั้ง */
+.lib-actions { display: flex; align-items: center; gap: 2px; }
+.lib-actions .lib-act { font-size: 15px; padding: 4px 6px; }
+.lib-item:hover .lib-act, .lib-item:focus-within .lib-act, .lib-item:focus-within .lib-del { opacity: 1; }
+.lib-name, .lib-meta { min-width: 0; }
+.lib-meta { overflow: hidden; text-overflow: ellipsis; }
+.clip-tools { position: absolute; right: 4px; bottom: 4px; display: flex; gap: 4px; opacity: 0; }
+.thumb:hover .clip-tools, .thumb:focus-within .clip-tools { opacity: 1; }
+.clip-btn { width: 28px; height: 28px; border: 0; border-radius: 4px; background: rgba(0,0,0,.78); color: #fff; cursor: pointer; font-size: 12px; display: grid; place-items: center; padding: 0; }
+.clip-btn.del:hover { background: var(--pgm); }
+.clip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tabbar { display: none; }
+.tab-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--pv); color: #062a15; font-size: 11px; font-weight: 800; display: inline-grid; place-items: center; margin-left: 2px; }
+.demo-bar { overflow-wrap: anywhere; }
+
+/* อุปกรณ์สัมผัส: ปุ่มที่ปกติโผล่ตอนเอาเมาส์ชี้ ให้เห็นตลอด และเป้าแตะไม่เล็กกว่า 44px */
+@media (hover: none) {
+  .lib-del, .lib-act, .clip-tools { opacity: 1; }
+  .thumb:hover { border-color: transparent; }
+}
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .btn.small, .btn.tiny { min-height: 40px; }
+  .ibtn { width: 44px; height: 44px; }
+  .ibtn.play { width: 48px; height: 48px; }
+  .clip-btn { width: 36px; height: 36px; font-size: 14px; }
+  .lib-act, .lib-del { min-width: 40px; min-height: 40px; }
+  .seg button { height: 38px; }
+  .pl-bar select { height: 44px; }
+  .mtrack { height: 14px; border-radius: 7px; }
+  .toggle input { width: 20px; height: 20px; }
+  .out-settings input[type=text], .out-settings input[type=number], .out-settings select { min-height: 40px; font-size: 16px; }
+  #linkForm input[type=url], #linkForm input[type=text] { height: 46px; font-size: 16px; } /* 16px กัน iOS ซูมเข้าเอง */
+}
+
+/* จอใหญ่มาก (จอควบคุม 2K / 4K) */
+@media (min-width: 1800px) {
+  .layout { grid-template-columns: 320px minmax(0, 1fr) 400px; gap: 16px; padding: 16px; }
+  .thumbs { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+}
+
+/* แท็บเล็ต / แล็ปท็อปเล็ก */
+@media (max-width: 1200px) {
+  html, body { height: auto; min-height: 100%; }
+  body { display: block; }
+  .topbar { position: sticky; top: 0; z-index: 20; flex-wrap: wrap; }
+  .layout { grid-template-columns: minmax(240px, 290px) minmax(0, 1fr); align-items: start; }
+  .library { position: sticky; top: 64px; max-height: calc(100dvh - 80px); }
+  .outputs { grid-column: 1 / -1; overflow: visible; }
+  #outputs { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .out-card { flex: none; }
+  .slides-panel { min-height: 0; }
+  .thumbs { overflow: visible; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .transport .toggle { margin-left: 0; }
+}
+
+/* มือถือ (รวมมือถือแนวนอน: จอเตี้ยและใช้นิ้ว) */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  body { padding-bottom: calc(68px + env(safe-area-inset-bottom)); }
+  .topbar { gap: 8px; padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); flex-wrap: nowrap; }
+  .brand-name, #connText, .topbar .lbl, .transport .lbl { display: none; }
+  .brand { font-size: 15px; }
+  .clock { font-size: 15px; }
+  .topbar .btn { padding: 8px 10px; }
+  .layout { display: block; padding: 8px max(8px, env(safe-area-inset-right)) 8px max(8px, env(safe-area-inset-left)); }
+  body[data-view="control"] .library, body[data-view="control"] .outputs,
+  body[data-view="library"] .center, body[data-view="library"] .outputs,
+  body[data-view="outputs"] .library, body[data-view="outputs"] .center { display: none; }
+  .library { position: static; max-height: none; }
+  .lib-list { overflow: visible; }
+  .lib-item { grid-template-columns: 64px minmax(0, 1fr) auto; padding: 10px 8px; }
+  .lib-thumb { width: 64px; }
+  .library .panel-head { flex-wrap: wrap; }
+  .head-actions { flex-wrap: wrap; }
+  .drop { display: none; } /* มือถือลากไฟล์ไม่ได้ ใช้ปุ่ม + ไฟล์ */
+
+  /* Program ใหญ่ Preview เล็กข้าง ๆ */
+  .monitors { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 6px; }
+  .monitor { padding: 6px; }
+  .monitor.program { order: -1; }
+  .mon-label { font-size: 11px; gap: 4px; }
+  .tag { font-size: 10px; padding: 1px 5px; }
+  .screen .empty { font-size: 11px; padding: 4px; text-align: center; }
+
+  /* ปุ่มควบคุมหลัก: ก่อนหน้า | TAKE | ถัดไป เต็มความกว้าง แถวรองด้านล่าง */
+  .transport { display: grid; grid-template-columns: 52px 1fr 1.3fr 1fr 52px; gap: 6px; }
+  .transport .btn { padding: 0; min-height: 56px; font-size: 18px; }
+  .transport .btn.take { font-size: 17px; letter-spacing: .06em; }
+  .transport #btnVideoFirst { grid-column: 1 / 3; min-height: 44px; font-size: 13px; }
+  .transport .toggle { grid-column: 3 / -1; justify-content: flex-end; min-height: 44px; }
+
+  .thumbs { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; padding: 8px; }
+  .slides-panel .panel-head { flex-wrap: wrap; }
+
+  /* แผงวิดีโอ: ชื่อด้านบน แถบเวลาเต็มแถว */
+  .mrow { flex-wrap: wrap; }
+  .mrow .mname { width: 100%; flex-direction: row; align-items: center; gap: 8px; }
+  .mrow .mname b { flex: 1; min-width: 0; }
+  .mbar { order: 10; flex-basis: 100%; }
+  .media-panel .panel-head { flex-wrap: wrap; }
+
+  .pl-bar { gap: 6px; }
+  .pl-bar .seg { width: 100%; }
+  .pl-bar .seg button { flex: 1; justify-content: center; padding: 0 6px; }
+  .pl-bar select { flex: 1 1 160px; min-width: 0; }
+  .pl-bar > div[style] { display: none; } /* ตัวเว้นช่องว่าง */
+
+  #outputs { grid-template-columns: 1fr; padding: 8px; }
+  .out-actions { grid-template-columns: repeat(2, 1fr); }
+  .out-url { flex-wrap: wrap; }
+  .out-url .url { flex-basis: 100%; min-height: 40px; }
+  .out-url .btn { flex: 1; }
+  .out-settings .grid { grid-template-columns: 1fr; }
+
+  #linkForm fieldset { grid-template-columns: 1fr; }
+  #linkDialog { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow: auto; }
+  .dlg-actions .btn { flex: 1; }
+
+  .toast { bottom: calc(80px + env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); text-align: center; }
+
+  .tabbar {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    background: var(--panel); border-top: 1px solid var(--line);
+  }
+  .tabbar button {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    min-height: 54px; border: 0; border-radius: 8px; background: transparent; color: var(--muted);
+    font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; position: relative;
+  }
+  .tabbar button[aria-current="page"] { color: #8fb8ff; background: rgba(61,139,253,.14); }
+  .tabbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .tabbar .tab-count { position: absolute; top: 4px; right: calc(50% - 26px); }
+}
+
+/* มือถือแนวนอน: จอเตี้ย ให้มอนิเตอร์ไม่สูงเกินครึ่งจอ */
+@media (max-height: 500px) and (pointer: coarse) {
+  .topbar { position: static; }
+  .screen { max-height: 46dvh; margin: 0 auto; }
+}
+
+/* จอเล็กมาก (≤ 360px) */
+@media (max-width: 360px) {
+  .clock { display: none; }
+  .transport { grid-template-columns: 44px 1fr 1.2fr 1fr 44px; gap: 4px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+
+/* ปุ่มแก้ไข/ลบในคลัง: เดสก์ท็อปลอยทับรายการตอนชี้เมาส์ (ไม่กินที่ชื่อ), จอสัมผัสเรียงแนวตั้งให้แคบ */
+.lib-item { position: relative; }
+@media (hover: hover) {
+  .lib-item { grid-template-columns: 56px minmax(0, 1fr); }
+  .lib-actions { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); padding: 2px; border-radius: 6px; background: var(--panel-2); box-shadow: -8px 0 12px var(--panel-2); opacity: 0; pointer-events: none; }
+  .lib-item:hover .lib-actions, .lib-item:focus-within .lib-actions { opacity: 1; pointer-events: auto; }
+  .lib-actions .lib-act, .lib-actions .lib-del { opacity: 1; }
+}
+@media (hover: none) {
+  .lib-actions { flex-direction: column; gap: 0; }
+}
+@media (hover: none) and (max-width: 760px) {
+  .lib-actions { flex-direction: row; }
+}

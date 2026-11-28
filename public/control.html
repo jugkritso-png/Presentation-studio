@@ -2,19 +2,20 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#171a21">
 <title>Presentation Studio</title>
 <link rel="stylesheet" href="/static/control.css">
 </head>
-<body>
+<body data-view="control">
 <header class="topbar">
-  <div class="brand"><span class="logo">▶</span> Presentation Studio</div>
+  <div class="brand"><span class="logo" aria-hidden="true">▶</span><span class="brand-name">Presentation Studio</span></div>
   <div class="conn" id="conn"><span class="dot"></span><span id="connText">กำลังเชื่อมต่อ…</span></div>
   <div class="spacer"></div>
   <div class="clock" id="clock">--:--:--</div>
-  <button class="btn" id="btnClear" title="ล้าง Program (ไม่แสดงสไลด์)">ล้างจอ</button>
-  <button class="btn danger" id="btnBlackAll" title="ดับจอทุก Output (คีย์ B)">BLACKOUT ทั้งหมด</button>
-  <form id="logoutForm" method="post" action="/logout" hidden><button class="btn" title="ออกจากระบบ">ออกจากระบบ</button></form>
+  <button class="btn" id="btnClear" title="ล้าง Program (ไม่แสดงสไลด์)" aria-label="ล้างจอ"><span aria-hidden="true">⊘</span><span class="lbl">ล้างจอ</span></button>
+  <button class="btn danger" id="btnBlackAll" title="ดับจอทุก Output (คีย์ B)">BLACKOUT<span class="lbl"> ทั้งหมด</span></button>
+  <form id="logoutForm" method="post" action="/logout" hidden><button class="btn" title="ออกจากระบบ" aria-label="ออกจากระบบ"><span aria-hidden="true">⎋</span><span class="lbl">ออกจากระบบ</span></button></form>
 </header>
 
 <main class="layout">
@@ -49,11 +50,11 @@
     </div>
 
     <div class="transport">
-      <button class="btn" id="btnFirst" title="สไลด์แรก (Home)">⏮</button>
-      <button class="btn big" id="btnPrev" title="ก่อนหน้า (← / PageUp)">◀ ก่อนหน้า</button>
+      <button class="btn" id="btnFirst" title="สไลด์แรก (Home)" aria-label="สไลด์แรก">⏮</button>
+      <button class="btn big" id="btnPrev" title="ก่อนหน้า (← / PageUp)" aria-label="ก่อนหน้า">◀<span class="lbl"> ก่อนหน้า</span></button>
       <button class="btn take" id="btnTake" title="ส่ง Preview ขึ้น Program (Enter)">TAKE</button>
-      <button class="btn big" id="btnNext" title="ถัดไป (→ / PageDown / Space)">ถัดไป ▶</button>
-      <button class="btn" id="btnLast" title="สไลด์สุดท้าย (End)">⏭</button>
+      <button class="btn big" id="btnNext" title="ถัดไป (→ / PageDown / Space)" aria-label="ถัดไป"><span class="lbl">ถัดไป </span>▶</button>
+      <button class="btn" id="btnLast" title="สไลด์สุดท้าย (End)" aria-label="สไลด์สุดท้าย">⏭</button>
       <button class="btn small" id="btnVideoFirst" aria-pressed="true" title="กดถัดไปบนสไลด์ที่มีวิดีโอแบบคลิกเพื่อเล่น จะเล่นวิดีโอก่อน (แบบ PowerPoint)">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l8 7-8 7z"/><path d="M15 6l6 6-6 6"/></svg>วิดีโอก่อน
       </button>
@@ -73,7 +74,7 @@
     <div class="panel slides-panel">
       <div class="panel-head">
         <h2 id="browseTitle">สไลด์</h2>
-        <div class="hint">คลิก = เตรียม (Preview) · ดับเบิลคลิก = ออกอากาศ</div>
+        <div class="hint" id="thumbHint">คลิก = เตรียม (Preview) · ดับเบิลคลิก = ออกอากาศ</div>
       </div>
       <div class="pl-bar" id="plBar" hidden></div>
       <div class="thumbs" id="thumbs"><div class="placeholder">เลือกงานนำเสนอจากคลังทางซ้าย</div></div>
@@ -112,6 +113,12 @@
     </div>
   </form>
 </dialog>
+
+<nav class="tabbar" aria-label="มุมมอง">
+  <button type="button" data-view="library"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 17.5h7M17.5 14v7"/></svg>คลัง</button>
+  <button type="button" data-view="control" aria-current="page"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M10 8l4 2-4 2z" fill="currentColor"/><path d="M8 20h8"/></svg>ควบคุม</button>
+  <button type="button" data-view="outputs"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="13" height="9" rx="1.5"/><rect x="11" y="10" width="11" height="8" rx="1.5"/></svg>จอ<span class="tab-count" id="tabOutCount" hidden></span></button>
+</nav>
 
 <template id="outputTpl">
   <div class="out-card">

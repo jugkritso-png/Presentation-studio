@@ -4,6 +4,7 @@
  * ตรรกะคำสั่งเป็นการแปลงจาก src/model.rs แบบตรงตัว (cue/take/goto/next, วิดีโอ, Playlist, Output)
  * คลังไฟล์โหลดจาก demo-data/library.json ซึ่งแปลงไว้ล่วงหน้าด้วยโปรแกรมจริงตอน build เว็บเดโม
  */
+(() => {
 'use strict';
 
 const START_LEAD_MS = 200;
@@ -458,8 +459,8 @@ function onWs(c, text) {
 
 setInterval(() => { if (tick(now())) broadcastState(); }, 100);
 
-self.onconnect = (e) => {
-  const port = e.ports[0];
+/** เชื่อม "พอร์ต" หนึ่งตัว (MessagePort ของ SharedWorker หรือตัวแทนที่ส่งผ่าน BroadcastChannel) */
+function connectPort(port) {
   port.onmessage = async (ev) => {
     await ready;
     const m = ev.data;
@@ -478,5 +479,10 @@ self.onconnect = (e) => {
       port.postMessage({ kind: 'api', id: m.id, status, body });
     }
   };
-  port.start();
-};
+  if (port.start) port.start();
+}
+
+// SharedWorker: แต่ละแท็บที่เชื่อมเข้ามา / ในหน้าเว็บ (เบราว์เซอร์ที่ไม่มี SharedWorker): ให้ demo.js เรียกใช้เอง
+self.onconnect = (e) => connectPort(e.ports[0]);
+self.PSDemoServer = { connectPort };
+})();
