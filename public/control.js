@@ -89,6 +89,34 @@
     else toast('ยังไม่ได้เชื่อมต่อเซิร์ฟเวอร์');
   }
 
+  // ---------- แตะ/คลิกสไลด์: ครั้งเดียว = เตรียม (Preview), สองครั้งติดกัน = ออกอากาศ ----------
+  // ใช้ได้ทั้งเมาส์และนิ้ว (มือถือไม่มี dblclick ที่เชื่อถือได้)
+  let lastTap = { key: '', t: 0 };
+  function pickSlide(pid, n) {
+    const key = `${pid}:${n}`, t = Date.now();
+    const second = lastTap.key === key && t - lastTap.t < 450;
+    lastTap = second ? { key: '', t: 0 } : { key, t };
+    cmd($('#directMode').checked || second ? 'goto' : 'cue', { pid, slide: n });
+  }
+
+  // ---------- มุมมองบนมือถือ: คลัง / ควบคุม / จอ ----------
+  const phoneMq = matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: coarse)');
+  const isPhone = () => phoneMq.matches;
+  function setView(v) {
+    document.body.dataset.view = v;
+    $$('.tabbar button').forEach((b) => {
+      if (b.dataset.view === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    safeSet('ps.view', v);
+    if (isPhone()) window.scrollTo({ top: 0 });
+  }
+  $$('.tabbar button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+  setView(safeGet('ps.view') || 'control');
+  if (matchMedia('(hover: none)').matches) {
+    const h = document.getElementById('thumbHint');
+    if (h) h.textContent = 'แตะ = เตรียม (Preview) · แตะสองครั้ง = ออกอากาศ';
+  }
+
   // ---------- Render ----------
   function renderAll() {
     renderMonitors();
@@ -310,7 +338,7 @@
         title: p.originalName,
         draggable: !p.playlist && p.status === 'ready',
         ondragstart: (e) => { e.dataTransfer.setData('application/x-ps-pid', p.id); e.dataTransfer.effectAllowed = 'copy'; },
-        onclick: () => { browseId = p.id; safeSet('ps.browse', p.id); renderLibrary(); renderThumbs(); },
+        onclick: () => { browseId = p.id; safeSet('ps.browse', p.id); renderLibrary(); renderThumbs(); if (isPhone()) setView('control'); },
         ondblclick: () => rename(p),
       },
       thumb,
@@ -318,7 +346,9 @@
         el('div', { class: 'lib-name' }, onAir ? el('span', { class: 'badge onair' }, 'ON AIR') : null, p.name),
         el('div', { class: 'lib-meta' }, el('span', { class: 'badge' }, PSMedia.isLive(p) ? 'สด' : p.type), meta),
         linkActions),
-      el('button', { class: 'lib-del', title: 'ลบ', onclick: (e) => { e.stopPropagation(); remove(p); } }, '🗑'));
+      el('span', { class: 'lib-actions' },
+        el('button', { class: 'lib-act', type: 'button', title: 'เปลี่ยนชื่อ', 'aria-label': `เปลี่ยนชื่อ ${p.name}`, onclick: (e) => { e.stopPropagation(); rename(p); } }, '✎'),
+        el('button', { class: 'lib-del', type: 'button', title: 'ลบ', 'aria-label': `ลบ ${p.name}`, onclick: (e) => { e.stopPropagation(); remove(p); } }, '🗑')));
     }));
     if (!items.length) list.replaceChildren(el('li', { class: 'lib-meta', style: 'padding:12px;text-align:center' }, 'ยังไม่มีไฟล์ — อัปโหลด PPT/PPTX/PDF เพื่อเริ่มต้น'));
   }
@@ -345,8 +375,7 @@
       thumbsFor = key;
       box.replaceChildren(el('div', {
         class: 'thumb live-thumb', title: p.link.url,
-        onclick: () => (directMode.checked ? cmd('goto', { pid: p.id, slide: 1 }) : cmd('cue', { pid: p.id, slide: 1 })),
-        ondblclick: () => cmd('goto', { pid: p.id, slide: 1 }),
+        onclick: () => pickSlide(p.id, 1),
       }, el('span', { class: 'live-label' }, liveLabel(p)), el('span', { class: 'num' }, '1')));
     } else if (p.playlist && thumbsFor !== key) {
       thumbsFor = key;
@@ -357,8 +386,7 @@
       for (let n = 1; n <= p.pages; n++) {
         frag.push(el('div', {
           class: 'thumb',
-          onclick: () => (directMode.checked ? cmd('goto', { pid: p.id, slide: n }) : cmd('cue', { pid: p.id, slide: n })),
-          ondblclick: () => cmd('goto', { pid: p.id, slide: n }),
+          onclick: () => pickSlide(p.id, n),
         }, el('img', { src: thumbUrl(p, n), loading: 'lazy', alt: `สไลด์ ${n}` }), el('span', { class: 'num' }, String(n)),
         (p.videos || []).some((v) => v.slide === n) ? el('span', { class: 'vbadge', title: 'มีวิดีโอ' }, '▶ วิดีโอ') : null));
       }
@@ -429,8 +457,7 @@
       const t = el('div', {
         class: 'thumb', draggable: true,
         title: src ? src.name : 'ไม่พบไฟล์',
-        onclick: () => (directMode.checked ? cmd('goto', { pid: p.id, slide: n }) : cmd('cue', { pid: p.id, slide: n })),
-        ondblclick: () => cmd('goto', { pid: p.id, slide: n }),
+        onclick: () => pickSlide(p.id, n),
         ondragstart: (e) => { dragFrom = i; e.dataTransfer.setData('application/x-ps-index', String(i)); e.dataTransfer.effectAllowed = 'move'; },
         ondragend: () => { dragFrom = -1; },
         ondragover: (e) => { e.preventDefault(); t.classList.add('dropping'); },
@@ -448,8 +475,13 @@
       src && !PSMedia.isLive(src) ? el('img', { src: thumbUrl(src, 1), loading: 'lazy', alt: src.name }) : el('span', { class: 'live-label' }, src ? liveLabel(src) : ''),
       el('span', { class: 'num' }, String(n)),
       el('span', { class: 'clipname' }, `${src ? src.name : '?'} · ${PSMedia.fmt(dur)}`),
-      el('button', { class: 'clip-del', type: 'button', title: 'เอาออกจาก Playlist', 'aria-label': 'เอาออกจาก Playlist',
-        onclick: (e) => { e.stopPropagation(); const items = plItems(p); items.splice(i, 1); plUpdate(p, { items }); } }, '✕'));
+      el('span', { class: 'clip-tools' },
+        i > 0 ? el('button', { class: 'clip-btn', type: 'button', title: 'เลื่อนขึ้นก่อน', 'aria-label': 'เลื่อนคลิปขึ้น',
+          onclick: (e) => { e.stopPropagation(); const items = plItems(p); [items[i - 1], items[i]] = [items[i], items[i - 1]]; plUpdate(p, { items }); } }, '◀') : null,
+        i < def.items.length - 1 ? el('button', { class: 'clip-btn', type: 'button', title: 'เลื่อนลงทีหลัง', 'aria-label': 'เลื่อนคลิปลง',
+          onclick: (e) => { e.stopPropagation(); const items = plItems(p); [items[i + 1], items[i]] = [items[i], items[i + 1]]; plUpdate(p, { items }); } }, '▶') : null,
+        el('button', { class: 'clip-btn del', type: 'button', title: 'เอาออกจาก Playlist', 'aria-label': 'เอาออกจาก Playlist',
+          onclick: (e) => { e.stopPropagation(); const items = plItems(p); items.splice(i, 1); plUpdate(p, { items }); } }, '✕')));
       return t;
     });
   }
@@ -538,6 +570,10 @@
 
   // ---------- Outputs ----------
   function renderOutputs() {
+    const n = clients.filter((c) => c.role === 'output').length;
+    const badge = $('#tabOutCount');
+    badge.hidden = !n;
+    badge.textContent = n;
     if (!state) return;
     const wrap = $('#outputs');
     for (const [name, o] of Object.entries(state.outputs)) {
