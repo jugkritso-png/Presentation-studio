@@ -64,6 +64,12 @@ pub struct Meta {
     /// มีค่าเมื่อรายการนี้เป็น Playlist (kind = "playlist")
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playlist: Option<PlaylistDef>,
+    /// มาจากลิงก์ภายนอก
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<crate::links::LinkInfo>,
+    /// เวอร์ชันของไฟล์ภาพ/วิดีโอ เพิ่มทุกครั้งที่แปลงใหม่ (ใช้ล้างแคชของเบราว์เซอร์)
+    #[serde(default)]
+    pub rev: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -98,6 +104,7 @@ impl Meta {
     pub fn is_ready(&self) -> bool {
         self.status == "ready"
     }
+
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -267,6 +274,39 @@ pub struct Studio {
 }
 
 impl Studio {
+    /// หลังไฟล์ถูกแปลงใหม่ (จำนวนหน้าอาจเปลี่ยน) ให้การอ้างอิงที่เกินหน้าสุดท้ายชี้หน้าสุดท้ายแทน
+    pub fn revalidate(&mut self, now: i64) -> bool {
+        let fix = |lib: &HashMap<String, Meta>, r: &mut Option<SlideRef>| -> bool {
+            let Some(x) = r.as_mut() else { return false };
+            match lib.get(&x.pid) {
+                Some(p) if p.is_ready() && p.pages > 0 => {
+                    if x.slide > p.pages { x.slide = p.pages; true } else { false }
+                }
+                Some(p) if p.status == "processing" => false,
+                _ => { *r = None; true }
+            }
+        };
+        let mut changed = fix(&self.library, &mut self.state.program);
+        changed |= fix(&self.library, &mut self.state.preview);
+        for o in self.state.outputs.values_mut() {
+            changed |= fix(&self.library, &mut o.frozen);
+        }
+        if changed {
+            self.state.media = None;
+            self.sync_media(now);
+        }
+        changed
+    }
+
+    /// รายการนี้ถูกใช้อยู่บนจอไหม (Program/Preview/Freeze รวมคลิปใน Playlist)
+    pub fn in_use(&self, pid: &str) -> bool {
+        let mut refs: Vec<&SlideRef> = vec![];
+        refs.extend(self.state.program.iter());
+        refs.extend(self.state.preview.iter());
+        refs.extend(self.state.outputs.values().filter_map(|o| o.frozen.as_ref()));
+        refs.into_iter().any(|r| r.pid == pid || self.resolve(r).is_some_and(|(m, _)| m.id == pid))
+    }
+
     pub fn library_list(&self) -> Vec<&Meta> {
         let mut v: Vec<&Meta> = self.library.values().collect();
         v.sort_by(|a, b| b.created_at.cmp(&a.created_at));
@@ -839,6 +879,8 @@ mod tests {
                 ],
                 warnings: vec![],
                 playlist: None,
+                link: None,
+                rev: 0,
             },
         );
         s
@@ -851,7 +893,7 @@ mod tests {
             slide_ext: Some(".png".into()), thumb_ext: Some(".jpg".into()), convert_ms: None,
             videos: vec![VideoInfo { id: "v1".into(), slide: 1, file: "video-1.mp4".into(), name: id.into(), x: 0.0, y: 0.0, w: 1.0, h: 1.0,
                 autoplay: true, looped: false, muted: false, volume: 1.0, duration: dur }],
-            warnings: vec![], playlist: None,
+            warnings: vec![], playlist: None, link: None, rev: 0,
         }
     }
 

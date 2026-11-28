@@ -42,7 +42,7 @@
   // กล่องสไลด์ในแต่ละ layer มีสัดส่วนเท่าสไลด์ วิดีโอจึงวางตามตำแหน่งเดิมใน PowerPoint ได้ทุกโหมด
   function fitLayer(l) {
     const box = l.firstElementChild;
-    if (box) PSMedia.fitBox(box, areaSize.w, areaSize.h, slideAspect, fitMode());
+    if (box) PSMedia.fitBox(box, areaSize.w, areaSize.h, slideAspect, l._live ? 'fill' : fitMode());
   }
 
   function layout() {
@@ -120,7 +120,7 @@
   // ---------- การแสดงสไลด์ ----------
   function srcFor(ref) {
     const r = PSMedia.resolve(library, ref);
-    return r ? `/media/${r.p.id}/slide-${r.slide}${r.p.slideExt || '.png'}` : '';
+    return r && !PSMedia.isLive(r.p) ? `/media/${r.p.id}/slide-${r.slide}${r.p.slideExt || '.png'}${PSMedia.rev(r.p)}` : '';
   }
 
   function preload(ref) {
@@ -134,16 +134,35 @@
     if (!layer) return;
     layer.el.classList.remove('on');
     layer.videos.forEach((v) => v.pause()); // ค้างเฟรมไว้ระหว่าง fade
-    setTimeout(() => { PSMedia.stop(layer.videos); layer.el.remove(); }, transitionMs() + 100);
+    setTimeout(() => { PSMedia.stop(layer.videos); PSMedia.stopLive(layer.live); layer.el.remove(); }, transitionMs() + 100);
   }
 
   function show(ref) {
     const src = srcFor(ref);
     const res = PSMedia.resolve(library, ref);
-    const key = src ? `${ref.pid}:${ref.slide}:${res.p.id}` : '';
+    const live = !!(res && PSMedia.isLive(res.p));
+    const key = (src || live) ? `${ref.pid}:${ref.slide}:${res.p.id}:${res.p.rev || 0}` : '';
     wantedKey = key;
     if (current && current.key === key) return;
     if (!key) { retire(current); current = null; return; }
+
+    if (live) { // หน้าเว็บ / สตรีม: แสดงทันที ไม่ต้องรอภาพ
+      const el = document.createElement('div');
+      el.className = 'layer';
+      el._live = true;
+      el.style.transition = `opacity ${transitionMs()}ms ease`;
+      const box = document.createElement('div');
+      box.className = 'box';
+      el.append(box);
+      area.append(el);
+      fitLayer(el);
+      const layer = { key, el, box, ref, videos: [], live: PSMedia.buildLive(box, res.p, { audio: settings.audio === true && !settings.blackout }) };
+      const old = current;
+      current = layer;
+      requestAnimationFrame(() => el.classList.add('on'));
+      retire(old);
+      return;
+    }
 
     const el = document.createElement('div');
     el.className = 'layer';
@@ -187,6 +206,7 @@
   function syncMedia() {
     if (!current || !lastState) return;
     const audio = settings.audio === true && !settings.blackout && !playlistBlack();
+    if (current.live && current.live.tagName === 'VIDEO') current.live.muted = !audio;
     const volume = Math.max(0, Math.min(100, Number(settings.volume ?? 100))) / 100;
     for (const el of current.videos) {
       const ps = PSMedia.playStateFor(lastState, current.ref.pid, current.ref.slide, el._info.id);

@@ -7,6 +7,7 @@
 
 mod auth;
 mod convert;
+mod links;
 mod model;
 mod pptx;
 
@@ -101,6 +102,7 @@ struct Client {
 
 struct App {
     cfg: Config,
+    http: reqwest::Client,
     auth: auth::Auth,
     conv: convert::Converter,
     studio: Mutex<Studio>,
@@ -326,7 +328,7 @@ async fn api_info(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers:
         return deny;
     }
     Json(json!({
-        "capabilities": { "soffice": app.conv.soffice.is_some(), "pdftoppm": app.conv.pdftoppm.is_some(), "ffmpeg": app.conv.ffmpeg.is_some() },
+        "capabilities": { "soffice": app.conv.soffice.is_some(), "pdftoppm": app.conv.pdftoppm.is_some(), "ffmpeg": app.conv.ffmpeg.is_some(), "ytdlp": app.conv.ytdlp.is_some() },
         "accepted": convert::accepted_ext(),
         "addresses": lan_addresses(),
         "port": app.cfg.port,
@@ -516,6 +518,8 @@ async fn api_upload(
             videos: vec![],
             warnings: vec![],
             playlist: None,
+            link: None,
+            rev: 0,
         };
         app.studio.lock().unwrap().library.insert(id.clone(), meta.clone());
         app.save_meta(&meta).await;
@@ -535,10 +539,27 @@ async fn api_upload(
 async fn process_presentation(app: Shared, id: String, source: PathBuf) {
     let started = std::time::Instant::now();
     let dir = app.cfg.pres_dir.join(&id);
-    let result = app.conv.convert(&source, &dir, app.cfg.slide_width).await;
-    let meta = {
+    // แปลงลงโฟลเดอร์ชั่วคราวก่อน แล้วค่อยสลับ เพื่อให้ไฟล์เดิมยังใช้ได้ระหว่างแปลง (สำคัญตอนอัปเดตจากลิงก์)
+    let next = dir.join("next");
+    let _ = tokio::fs::remove_dir_all(&next).await;
+    let result = app.conv.convert(&source, &next, app.cfg.slide_width).await;
+    if result.is_ok() {
+        let slides = dir.join("slides");
+        let old = dir.join("slides-old");
+        let _ = tokio::fs::remove_dir_all(&old).await;
+        if slides.exists() {
+            let _ = tokio::fs::rename(&slides, &old).await;
+        }
+        if let Err(e) = tokio::fs::rename(next.join("slides"), &slides).await {
+            eprintln!("สลับไฟล์ไม่สำเร็จ: {e}");
+        }
+        let _ = tokio::fs::remove_dir_all(&old).await;
+    }
+    let _ = tokio::fs::remove_dir_all(&next).await;
+    let (meta, state_changed) = {
         let mut studio = app.studio.lock().unwrap();
         let Some(meta) = studio.library.get_mut(&id) else { return }; // ถูกลบระหว่างแปลง
+        let had_content = meta.pages > 0;
         match result {
             Ok(r) => {
                 meta.status = "ready".into();
@@ -550,9 +571,10 @@ async fn process_presentation(app: Shared, id: String, source: PathBuf) {
                 meta.thumb_ext = Some(r.thumb_ext);
                 meta.convert_ms = Some(started.elapsed().as_millis() as u64);
                 meta.videos = r.videos;
+                meta.rev += 1;
                 if convert::VIDEO_EXT.contains(&meta.kind.as_str()) {
                     for v in &mut meta.videos {
-                        v.name = meta.original_name.clone();
+                        v.name = meta.name.clone();
                     }
                 }
                 for w in &r.warnings {
@@ -561,16 +583,453 @@ async fn process_presentation(app: Shared, id: String, source: PathBuf) {
                 meta.warnings = r.warnings;
                 println!("✔ แปลง \"{}\" สำเร็จ {} หน้า ({} ms)", meta.original_name, meta.pages, started.elapsed().as_millis());
             }
+            Err(e) if had_content => {
+                // อัปเดตไม่สำเร็จ: ใช้เวอร์ชันเดิมต่อ
+                eprintln!("✘ อัปเดต \"{}\" ไม่สำเร็จ: {e}", meta.original_name);
+                meta.status = "ready".into();
+                meta.warnings.retain(|w| !w.starts_with("อัปเดตจากต้นทางไม่สำเร็จ"));
+                meta.warnings.push(format!("อัปเดตจากต้นทางไม่สำเร็จ: {e}"));
+            }
             Err(e) => {
                 eprintln!("✘ แปลง \"{}\" ล้มเหลว: {e}", meta.original_name);
                 meta.status = "error".into();
                 meta.error = Some(e);
             }
         }
-        meta.clone()
+        let meta = meta.clone();
+        (meta, studio.revalidate(now_ms() as i64))
     };
     app.save_meta(&meta).await;
     app.broadcast_library();
+    if state_changed {
+        app.persist();
+        app.broadcast_state();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ลิงก์จากแหล่งอื่น
+// ---------------------------------------------------------------------------
+#[derive(Deserialize)]
+struct LinkBody {
+    url: String,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    sync: Option<bool>,
+}
+
+async fn api_link_inspect(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers: HeaderMap, Json(body): Json<LinkBody>) -> Response {
+    if let Some(deny) = app.require(&headers, &q, Access::Admin) {
+        return deny;
+    }
+    match links::classify(&body.url) {
+        Ok(mut info) => {
+            if info.needs_ytdlp && app.conv.ytdlp.is_none() {
+                info.can_copy = false;
+                info.recommended = "live".into();
+                info.note = Some("ดึงมาเก็บต้องติดตั้ง yt-dlp บนเครื่องเซิร์ฟเวอร์ (ใช้ได้เฉพาะคลิปที่มีสิทธิ์ใช้)".into());
+            }
+            Json(json!(info)).into_response()
+        }
+        Err(e) => api_error(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+fn new_meta(id: &str, name: &str, kind: &str, status: &str, link: Option<links::LinkInfo>) -> Meta {
+    Meta {
+        id: id.into(),
+        name: name.chars().take(200).collect(),
+        original_name: name.chars().take(200).collect(),
+        kind: kind.into(),
+        size: 0,
+        status: status.into(),
+        pages: 0,
+        created_at: now_ms(),
+        error: None,
+        width: 0,
+        height: 0,
+        slide_ext: None,
+        thumb_ext: None,
+        convert_ms: None,
+        videos: vec![],
+        warnings: vec![],
+        playlist: None,
+        link,
+        rev: 0,
+    }
+}
+
+/// ชื่อไฟล์จากท้ายลิงก์ (ไม่มีนามสกุล) ถ้าเป็นไฟล์ที่รู้จัก
+fn file_stem_of_url(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    let last = u.path_segments()?.filter(|s| !s.is_empty()).next_back()?.to_string();
+    let decoded = url::form_urlencoded::parse(format!("x={}", last.replace('+', "%2B")).as_bytes()).next()?.1.to_string();
+    links::ext_of_path(&decoded.to_ascii_lowercase())?;
+    Path::new(&decoded).file_stem().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty())
+}
+
+fn host_of(url: &str) -> String {
+    url::Url::parse(url).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_else(|| "ลิงก์".into())
+}
+
+async fn api_link_add(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers: HeaderMap, Json(body): Json<LinkBody>) -> Response {
+    if let Some(deny) = app.require(&headers, &q, Access::Admin) {
+        return deny;
+    }
+    let info = match links::classify(&body.url) {
+        Ok(i) => i,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
+    };
+    let url = body.url.trim().to_string();
+    let mode = body.mode.clone().unwrap_or_else(|| info.recommended.clone());
+    let given_name = body.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(String::from);
+    let id = rand_hex(6);
+    if tokio::fs::create_dir_all(app.cfg.pres_dir.join(&id)).await.is_err() {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "สร้างโฟลเดอร์ไม่สำเร็จ");
+    }
+
+    let meta = if mode == "live" {
+        if !info.can_live {
+            return api_error(StatusCode::BAD_REQUEST, format!("{} แสดงสดไม่ได้ — ใช้โหมดดึงมาเก็บ", info.source));
+        }
+        let link = links::LinkInfo {
+            url: url.clone(), mode: "live".into(), source: info.source.clone(), live_kind: Some(info.live_kind.clone()),
+            embed_url: info.embed_url.clone(), sync: false, last_checked: 0, hash: None, update_pending: false,
+        };
+        let mut m = new_meta(&id, &given_name.unwrap_or_else(|| format!("{} · {}", info.source, host_of(&url))), &info.live_kind, "ready", Some(link));
+        m.pages = 1;
+        m
+    } else {
+        if !info.can_copy {
+            return api_error(StatusCode::BAD_REQUEST, info.note.clone().unwrap_or_else(|| format!("{} ดึงมาเก็บไม่ได้ — ใช้โหมดแสดงสด", info.source)));
+        }
+        if info.needs_ytdlp && app.conv.ytdlp.is_none() {
+            return api_error(StatusCode::BAD_REQUEST, "ต้องติดตั้ง yt-dlp บนเครื่องเซิร์ฟเวอร์ก่อน");
+        }
+        let link = links::LinkInfo {
+            url: url.clone(), mode: "copy".into(), source: info.source.clone(), live_kind: None, embed_url: None,
+            sync: body.sync.unwrap_or(true) && !info.is_playlist && !info.needs_ytdlp,
+            last_checked: now_ms(), hash: None, update_pending: false,
+        };
+        let name = given_name.clone().or_else(|| file_stem_of_url(&url)).unwrap_or_else(|| format!("{} · {}", info.source, host_of(&url)));
+        let mut m = new_meta(&id, &name, if info.is_playlist { "playlist" } else { "link" }, "processing", Some(link));
+        if info.is_playlist {
+            m.playlist = Some(model::PlaylistDef::default());
+        }
+        let app2 = app.clone();
+        let (id2, name_given) = (id.clone(), given_name.is_some());
+        tokio::spawn(async move {
+            if info.is_playlist {
+                fetch_playlist(app2, id2, url, info).await;
+            } else {
+                fetch_link(app2, id2, info.download_url.clone().unwrap_or(url), info.needs_ytdlp, !name_given).await;
+            }
+        });
+        m
+    };
+    app.studio.lock().unwrap().library.insert(id.clone(), meta.clone());
+    app.save_meta(&meta).await;
+    app.broadcast_library();
+    Json(json!(meta)).into_response()
+}
+
+fn set_error(app: &Shared, id: &str, e: String) {
+    eprintln!("✘ ลิงก์ {id}: {e}");
+    let mut studio = app.studio.lock().unwrap();
+    if let Some(m) = studio.library.get_mut(id) {
+        m.status = "error".into();
+        m.error = Some(e);
+    }
+}
+
+/// ดาวน์โหลดลิงก์ (หรือใช้ yt-dlp) แล้วแปลงเป็นสไลด์/วิดีโอ
+async fn fetch_link(app: Shared, id: String, download_url: String, use_ytdlp: bool, rename: bool) {
+    let dir = app.cfg.pres_dir.join(&id);
+    let result: Result<(String, Option<String>, String, u64), String> = async {
+        if use_ytdlp {
+            let ytdlp = app.conv.ytdlp.clone().ok_or("ไม่พบ yt-dlp")?;
+            let tmp = dir.join("yt");
+            let files = convert::ytdlp_download(&ytdlp, &download_url, &tmp, 1).await?;
+            let (file, title) = files.into_iter().next().ok_or("ไม่พบไฟล์")?;
+            let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_ascii_lowercase();
+            let size = tokio::fs::metadata(&file).await.map(|m| m.len()).unwrap_or(0);
+            tokio::fs::rename(&file, dir.join(format!("source.{ext}"))).await.map_err(|e| e.to_string())?;
+            let _ = tokio::fs::remove_dir_all(&tmp).await;
+            Ok((ext, Some(title), String::new(), size))
+        } else {
+            let d = links::download(&app.http, &download_url, &dir, app.cfg.max_upload_bytes as u64).await?;
+            if !convert::is_accepted(&d.ext) {
+                return Err(format!("ไฟล์ .{} ไม่รองรับ", d.ext));
+            }
+            Ok((d.ext, d.name, d.hash, d.size))
+        }
+    }
+    .await;
+    match result {
+        Ok((ext, fname, hash, size)) => {
+            {
+                let mut studio = app.studio.lock().unwrap();
+                let Some(m) = studio.library.get_mut(&id) else { return };
+                m.kind = ext.clone();
+                m.size = size;
+                if let Some(f) = fname.filter(|f| !f.is_empty()) {
+                    m.original_name = f.clone();
+                    if rename {
+                        m.name = Path::new(&f).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or(f);
+                    }
+                }
+                if let Some(l) = m.link.as_mut() {
+                    l.hash = Some(hash).filter(|h| !h.is_empty());
+                    l.last_checked = now_ms();
+                }
+            }
+            process_presentation(app.clone(), id.clone(), dir.join(format!("source.{ext}"))).await;
+        }
+        Err(e) => set_error(&app, &id, e),
+    }
+    app.save_meta_bg(&id);
+    app.broadcast_library();
+}
+
+/// ลิงก์ที่มีหลายคลิป (YouTube playlist, Vimeo showcase, .m3u) → คลิปละรายการ + Playlist
+async fn fetch_playlist(app: Shared, pl_id: String, url: String, info: links::Inspect) {
+    let pl_dir = app.cfg.pres_dir.join(&pl_id);
+    // งานแต่ละคลิป: (ลิงก์ดาวน์โหลด หรือ ไฟล์ที่ดาวน์โหลดแล้ว, ชื่อ)
+    let jobs: Result<Vec<(Result<String, PathBuf>, String)>, String> = async {
+        if info.needs_ytdlp {
+            let ytdlp = app.conv.ytdlp.clone().ok_or("ไม่พบ yt-dlp")?;
+            let files = convert::ytdlp_download(&ytdlp, &url, &pl_dir.join("yt"), 100).await?;
+            Ok(files.into_iter().map(|(f, t)| (Err(f), t)).collect())
+        } else {
+            let d = links::download(&app.http, info.download_url.as_deref().unwrap_or(&url), &pl_dir, 1024 * 1024).await?;
+            let text = tokio::fs::read_to_string(pl_dir.join(format!("source.{}", d.ext))).await.map_err(|e| e.to_string())?;
+            let urls = links::parse_m3u(&text, &url);
+            if urls.is_empty() {
+                return Err("ไม่พบลิงก์คลิปในไฟล์ .m3u".into());
+            }
+            Ok(urls.into_iter().map(|u| {
+                let name = file_stem_of_url(&u).unwrap_or_default();
+                (Ok(u), name)
+            }).collect())
+        }
+    }
+    .await;
+    let jobs = match jobs {
+        Ok(j) => j,
+        Err(e) => {
+            set_error(&app, &pl_id, e);
+            app.save_meta_bg(&pl_id);
+            app.broadcast_library();
+            return;
+        }
+    };
+    let total = jobs.len();
+    for (n, (job, title)) in jobs.into_iter().enumerate() {
+        let id = rand_hex(6);
+        let dir = app.cfg.pres_dir.join(&id);
+        if tokio::fs::create_dir_all(&dir).await.is_err() {
+            continue;
+        }
+        let name = if title.is_empty() { format!("คลิป {}", n + 1) } else { title.clone() };
+        let (src_url, local) = match &job {
+            Ok(u) => (u.clone(), None),
+            Err(p) => (url.clone(), Some(p.clone())),
+        };
+        let link = links::LinkInfo {
+            url: src_url.clone(), mode: "copy".into(), source: info.source.clone(), live_kind: None, embed_url: None,
+            sync: false, last_checked: now_ms(), hash: None, update_pending: false,
+        };
+        {
+            let mut studio = app.studio.lock().unwrap();
+            studio.library.insert(id.clone(), new_meta(&id, &name, "link", "processing", Some(link)));
+            if let Some(pl) = studio.library.get_mut(&pl_id) {
+                pl.warnings = vec![format!("กำลังดึงคลิป {}/{}", n + 1, total)];
+            }
+        }
+        app.broadcast_library();
+        match local {
+            Some(file) => {
+                let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_ascii_lowercase();
+                let size = tokio::fs::metadata(&file).await.map(|m| m.len()).unwrap_or(0);
+                if tokio::fs::rename(&file, dir.join(format!("source.{ext}"))).await.is_ok() {
+                    if let Some(m) = app.studio.lock().unwrap().library.get_mut(&id) {
+                        m.kind = ext.clone();
+                        m.size = size;
+                    }
+                    process_presentation(app.clone(), id.clone(), dir.join(format!("source.{ext}"))).await;
+                }
+            }
+            None => fetch_link(app.clone(), id.clone(), src_url, false, title.is_empty()).await,
+        }
+        // ต่อท้าย Playlist เมื่อพร้อม
+        {
+            let mut studio = app.studio.lock().unwrap();
+            let ready = studio.library.get(&id).is_some_and(|m| m.is_ready());
+            if let (true, Some(pl)) = (ready, studio.library.get_mut(&pl_id)) {
+                if let Some(def) = pl.playlist.as_mut() {
+                    def.items.push(model::PlaylistItem { pid: id.clone() });
+                    pl.pages = def.items.len() as u32;
+                }
+            }
+        }
+        app.save_meta_bg(&id);
+    }
+    let _ = tokio::fs::remove_dir_all(pl_dir.join("yt")).await;
+    {
+        let mut studio = app.studio.lock().unwrap();
+        if let Some(pl) = studio.library.get_mut(&pl_id) {
+            pl.warnings.clear();
+            if pl.pages == 0 {
+                pl.status = "error".into();
+                pl.error = Some("ดึงคลิปไม่สำเร็จสักคลิป".into());
+            } else {
+                pl.status = "ready".into();
+                if (pl.pages as usize) < total {
+                    pl.warnings.push(format!("ดึงได้ {}/{} คลิป", pl.pages, total));
+                }
+            }
+        }
+    }
+    app.save_meta_bg(&pl_id);
+    app.broadcast_library();
+}
+
+/// ตรวจลิงก์ว่าต้นทางเปลี่ยนไหม: ไม่ออกอากาศอยู่ = อัปเดตเลย, ออกอากาศอยู่ = รอผู้ควบคุม (หรือ force = อัปเดตเลย)
+async fn check_link(app: Shared, id: String, force: bool) {
+    let (url, old_hash, pending) = {
+        let studio = app.studio.lock().unwrap();
+        let Some(m) = studio.library.get(&id) else { return };
+        let Some(l) = m.link.as_ref().filter(|l| l.mode == "copy") else { return };
+        if m.status == "processing" {
+            return;
+        }
+        let dl = links::classify(&l.url).ok().and_then(|i| i.download_url).unwrap_or_else(|| l.url.clone());
+        (dl, l.hash.clone(), l.update_pending)
+    };
+    let dir = app.cfg.pres_dir.join(&id);
+    let check = dir.join("check");
+    // มีเวอร์ชันใหม่รออยู่แล้วและผู้ควบคุมกดอัปเดต → ใช้ไฟล์นั้น
+    let downloaded = if pending && force && check.exists() {
+        None
+    } else {
+        let _ = tokio::fs::remove_dir_all(&check).await;
+        match links::download(&app.http, &url, &check, app.cfg.max_upload_bytes as u64).await {
+            Ok(d) => Some(d),
+            Err(e) => {
+                eprintln!("ตรวจลิงก์ {id} ไม่สำเร็จ: {e}");
+                if let Some(m) = app.studio.lock().unwrap().library.get_mut(&id) {
+                    if let Some(l) = m.link.as_mut() { l.last_checked = now_ms(); }
+                }
+                if force {
+                    if let Some(m) = app.studio.lock().unwrap().library.get_mut(&id) {
+                        m.warnings.retain(|w| !w.starts_with("อัปเดตจากต้นทางไม่สำเร็จ"));
+                        m.warnings.push(format!("อัปเดตจากต้นทางไม่สำเร็จ: {e}"));
+                    }
+                    app.save_meta_bg(&id);
+                    app.broadcast_library();
+                }
+                return;
+            }
+        }
+    };
+    if let Some(d) = &downloaded {
+        if !force && old_hash.as_deref() == Some(d.hash.as_str()) {
+            let _ = tokio::fs::remove_dir_all(&check).await;
+            if let Some(m) = app.studio.lock().unwrap().library.get_mut(&id) {
+                if let Some(l) = m.link.as_mut() { l.last_checked = now_ms(); }
+            }
+            app.save_meta_bg(&id);
+            return;
+        }
+    }
+    let on_air = app.studio.lock().unwrap().in_use(&id);
+    if on_air && !force {
+        if let Some(m) = app.studio.lock().unwrap().library.get_mut(&id) {
+            if let Some(l) = m.link.as_mut() {
+                l.update_pending = true;
+                l.last_checked = now_ms();
+            }
+        }
+        println!("↻ \"{id}\" มีเวอร์ชันใหม่ รอผู้ควบคุมกดอัปเดต (กำลังออกอากาศ)");
+        app.save_meta_bg(&id);
+        app.broadcast_library();
+        return;
+    }
+    // ใช้ไฟล์ใหม่
+    let mut rd = match tokio::fs::read_dir(&check).await { Ok(r) => r, Err(_) => return };
+    let mut new_source = None;
+    while let Ok(Some(e)) = rd.next_entry().await {
+        if e.file_name().to_string_lossy().starts_with("source.") {
+            new_source = Some(e.path());
+        }
+    }
+    let Some(new_source) = new_source else { return };
+    let ext = new_source.extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
+    if let Ok(mut rd) = tokio::fs::read_dir(&dir).await {
+        while let Ok(Some(e)) = rd.next_entry().await {
+            if e.file_name().to_string_lossy().starts_with("source.") {
+                let _ = tokio::fs::remove_file(e.path()).await;
+            }
+        }
+    }
+    let source = dir.join(format!("source.{ext}"));
+    if tokio::fs::rename(&new_source, &source).await.is_err() {
+        return;
+    }
+    let _ = tokio::fs::remove_dir_all(&check).await;
+    let new_hash = match downloaded {
+        Some(d) => Some(d.hash),
+        None => None,
+    };
+    {
+        let mut studio = app.studio.lock().unwrap();
+        if let Some(m) = studio.library.get_mut(&id) {
+            m.kind = ext;
+            m.status = "processing".into();
+            if let Some(l) = m.link.as_mut() {
+                l.update_pending = false;
+                l.last_checked = now_ms();
+                if new_hash.is_some() { l.hash = new_hash; }
+            }
+        }
+    }
+    app.broadcast_library();
+    println!("↻ อัปเดต \"{id}\" จากต้นทาง");
+    process_presentation(app.clone(), id, source).await;
+}
+
+async fn api_refresh(State(app): State<Shared>, UrlPath(id): UrlPath<String>, Query(q): Query<KeyQuery>, headers: HeaderMap) -> Response {
+    if let Some(deny) = app.require(&headers, &q, Access::Admin) {
+        return deny;
+    }
+    let ok = app.studio.lock().unwrap().library.get(&id).is_some_and(|m| m.link.as_ref().is_some_and(|l| l.mode == "copy"));
+    if !ok {
+        return api_error(StatusCode::BAD_REQUEST, "รายการนี้ไม่ได้มาจากลิงก์แบบดึงมาเก็บ");
+    }
+    tokio::spawn(check_link(app.clone(), id, true));
+    Json(json!({ "ok": true })).into_response()
+}
+
+#[derive(Deserialize)]
+struct LinkSettings {
+    sync: Option<bool>,
+}
+
+async fn api_link_settings(State(app): State<Shared>, UrlPath(id): UrlPath<String>, Query(q): Query<KeyQuery>, headers: HeaderMap, Json(body): Json<LinkSettings>) -> Response {
+    if let Some(deny) = app.require(&headers, &q, Access::Admin) {
+        return deny;
+    }
+    {
+        let mut studio = app.studio.lock().unwrap();
+        let Some(l) = studio.library.get_mut(&id).and_then(|m| m.link.as_mut()) else { return StatusCode::NOT_FOUND.into_response() };
+        if let Some(sync) = body.sync { l.sync = sync && l.mode == "copy"; }
+    }
+    app.save_meta_bg(&id);
+    app.broadcast_library();
+    Json(json!({ "ok": true })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -621,6 +1080,8 @@ async fn api_create_playlist(
             videos: vec![],
             warnings: vec![],
             playlist: Some(model::PlaylistDef { items, ..Default::default() }),
+            link: None,
+            rev: 0,
         };
         studio.library.insert(id.clone(), meta.clone());
         meta
@@ -891,6 +1352,7 @@ async fn main() {
 
     let app: Shared = Arc::new(App {
         auth,
+        http: links::client(),
         conv: convert::Converter::detect(),
         studio: Mutex::new(studio),
         clients: Mutex::new(HashMap::new()),
@@ -928,6 +1390,31 @@ async fn main() {
         });
     }
 
+    // ซิงก์ลิงก์จากต้นทาง: ตรวจทุก LINK_SYNC_MINUTES นาที (ค่าเริ่มต้น 5)
+    {
+        let app = app.clone();
+        let every_ms = std::env::var("LINK_SYNC_MINUTES").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(5.0).max(0.1) * 60_000.0;
+        tokio::spawn(async move {
+            let mut iv = tokio::time::interval(Duration::from_secs(5));
+            loop {
+                iv.tick().await;
+                let due: Vec<String> = {
+                    let studio = app.studio.lock().unwrap();
+                    studio
+                        .library
+                        .values()
+                        .filter(|m| m.is_ready())
+                        .filter(|m| m.link.as_ref().is_some_and(|l| l.mode == "copy" && l.sync && (now_ms().saturating_sub(l.last_checked) as f64) >= every_ms))
+                        .map(|m| m.id.clone())
+                        .collect()
+                };
+                for id in due {
+                    check_link(app.clone(), id, false).await;
+                }
+            }
+        });
+    }
+
     let upload_limit = app.cfg.max_upload_bytes;
     let router = Router::new()
         .route("/", get(control_page))
@@ -944,6 +1431,10 @@ async fn main() {
         )
         .route("/api/presentations/{id}", patch(api_rename).delete(api_delete))
         .route("/api/playlists", post(api_create_playlist))
+        .route("/api/links/inspect", post(api_link_inspect))
+        .route("/api/links", post(api_link_add))
+        .route("/api/presentations/{id}/refresh", post(api_refresh))
+        .route("/api/presentations/{id}/link", patch(api_link_settings))
         .route("/ws", get(ws_upgrade))
         .layer(middleware::from_fn(security))
         .with_state(app.clone());
@@ -970,6 +1461,7 @@ async fn main() {
     println!("  LibreOffice (PPT/PPTX): {}", mark(app.conv.soffice.is_some()));
     println!("  pdftoppm (PDF):         {}", mark(app.conv.pdftoppm.is_some()));
     println!("  ffmpeg (วิดีโอ):         {}", mark(app.conv.ffmpeg.is_some()));
+    println!("  yt-dlp (YouTube):        {}", if app.conv.ytdlp.is_some() { "พร้อม" } else { "ไม่มี (แสดงสดได้)" });
     if app.auth.enabled() {
         println!("  🔒 เปิดระบบล็อกอิน · ลิงก์จอ output ต้องมี ?t={}", app.auth.output_token);
     } else {

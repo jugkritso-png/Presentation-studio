@@ -16,8 +16,9 @@
   function safeSet(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } }
 
   // ---------- Helpers ----------
-  const slideUrl = (p, n) => `/media/${p.id}/slide-${n}${p.slideExt || '.png'}`;
-  const thumbUrl = (p, n) => `/media/${p.id}/thumb-${n}${p.thumbExt || '.jpg'}`;
+  const slideUrl = (p, n) => (PSMedia.isLive(p) ? '' : `/media/${p.id}/slide-${n}${p.slideExt || '.png'}${PSMedia.rev(p)}`);
+  const thumbUrl = (p, n) => (PSMedia.isLive(p) ? '' : `/media/${p.id}/thumb-${n}${p.thumbExt || '.jpg'}${PSMedia.rev(p)}`);
+  const liveLabel = (p) => `● แสดงสด · ${p.link.source}`;
   const refLabel = (ref) => {
     const p = ref && library.get(ref.pid);
     if (!p) return '—';
@@ -101,6 +102,10 @@
   }
 
   function setScreen(screen, img, ref) {
+    const r = PSMedia.resolve(library, ref);
+    const empty = $('.empty', screen);
+    if (!empty.dataset.text) empty.dataset.text = empty.textContent;
+    empty.textContent = r && PSMedia.isLive(r.p) ? liveLabel(r.p) : empty.dataset.text;
     const src = refSlideUrl(ref);
     if (src) {
       if (img.getAttribute('src') !== src) img.src = src;
@@ -282,6 +287,8 @@
       else if (p.playlist) {
         const total = p.playlist.items.reduce((a, it) => { const src = library.get(it.pid); return a + (src ? PSMedia.itemDuration(src, p.playlist) : 0); }, 0);
         meta = el('span', {}, `${p.pages} คลิป · ${PSMedia.fmt(total)}`);
+      } else if (PSMedia.isLive(p)) {
+        meta = el('span', {}, `แสดงสด · ${p.link.source}`);
       } else {
         const nv = (p.videos || []).length;
         meta = el('span', {}, `${p.pages} หน้า${nv ? ` · วิดีโอ ${nv}` : ''} · ${fmtSize(p.size || 0)}`,
@@ -290,7 +297,14 @@
       const thumb = el('div', { class: 'lib-thumb' });
       const t1 = p.playlist ? (p.pages ? refThumbUrl({ pid: p.id, slide: 1 }) : '') : (p.status === 'ready' ? thumbUrl(p, 1) : '');
       if (t1) thumb.style.backgroundImage = `url("${t1}")`;
-      else thumb.textContent = p.playlist ? '▶≡' : p.type.toUpperCase();
+      else thumb.textContent = p.playlist ? '▶≡' : PSMedia.isLive(p) ? '● สด' : p.type.toUpperCase();
+      const link = p.link && p.link.mode === 'copy' ? p.link : null;
+      const linkActions = link ? el('span', { class: 'lib-link' },
+        el('span', { class: 'badge link', title: link.url }, link.source),
+        link.updatePending ? el('button', { class: 'btn tiny update', type: 'button', title: 'ต้นทางมีเวอร์ชันใหม่ กดเพื่อใช้ (กำลังออกอากาศอยู่)',
+          onclick: (e) => { e.stopPropagation(); refreshLink(p); } }, 'อัปเดตใหม่') : null,
+        !p.playlist ? el('button', { class: 'lib-act', type: 'button', title: 'ดึงจากต้นทางใหม่ตอนนี้', 'aria-label': 'ดึงจากต้นทางใหม่',
+          onclick: (e) => { e.stopPropagation(); refreshLink(p); } }, '↻') : null) : null;
       return el('li', {
         class: `lib-item${p.id === browseId ? ' active' : ''}${onAir ? ' onair' : ''}`,
         title: p.originalName,
@@ -302,7 +316,8 @@
       thumb,
       el('div', { style: 'min-width:0' },
         el('div', { class: 'lib-name' }, onAir ? el('span', { class: 'badge onair' }, 'ON AIR') : null, p.name),
-        el('div', { class: 'lib-meta' }, el('span', { class: 'badge' }, p.type), meta)),
+        el('div', { class: 'lib-meta' }, el('span', { class: 'badge' }, PSMedia.isLive(p) ? 'สด' : p.type), meta),
+        linkActions),
       el('button', { class: 'lib-del', title: 'ลบ', onclick: (e) => { e.stopPropagation(); remove(p); } }, '🗑'));
     }));
     if (!items.length) list.replaceChildren(el('li', { class: 'lib-meta', style: 'padding:12px;text-align:center' }, 'ยังไม่มีไฟล์ — อัปโหลด PPT/PPTX/PDF เพื่อเริ่มต้น'));
@@ -325,8 +340,15 @@
       thumbsFor = '';
       return;
     }
-    const key = `${p.id}:${p.pages}:${(p.videos || []).length}:${p.playlist ? JSON.stringify(p.playlist.items) : ''}`;
-    if (p.playlist && thumbsFor !== key) {
+    const key = `${p.id}:${p.pages}:${p.rev || 0}:${(p.videos || []).length}:${p.playlist ? JSON.stringify(p.playlist.items) : ''}`;
+    if (PSMedia.isLive(p) && thumbsFor !== key) {
+      thumbsFor = key;
+      box.replaceChildren(el('div', {
+        class: 'thumb live-thumb', title: p.link.url,
+        onclick: () => (directMode.checked ? cmd('goto', { pid: p.id, slide: 1 }) : cmd('cue', { pid: p.id, slide: 1 })),
+        ondblclick: () => cmd('goto', { pid: p.id, slide: 1 }),
+      }, el('span', { class: 'live-label' }, liveLabel(p)), el('span', { class: 'num' }, '1')));
+    } else if (p.playlist && thumbsFor !== key) {
       thumbsFor = key;
       box.replaceChildren(...playlistThumbs(p));
     } else if (thumbsFor !== key) {
@@ -423,7 +445,7 @@
           plUpdate(p, { items });
         },
       },
-      el('img', { src: src ? thumbUrl(src, 1) : '', loading: 'lazy', alt: src ? src.name : '' }),
+      src && !PSMedia.isLive(src) ? el('img', { src: thumbUrl(src, 1), loading: 'lazy', alt: src.name }) : el('span', { class: 'live-label' }, src ? liveLabel(src) : ''),
       el('span', { class: 'num' }, String(n)),
       el('span', { class: 'clipname' }, `${src ? src.name : '?'} · ${PSMedia.fmt(dur)}`),
       el('button', { class: 'clip-del', type: 'button', title: 'เอาออกจาก Playlist', 'aria-label': 'เอาออกจาก Playlist',
@@ -439,6 +461,68 @@
     if (!pid || !p || !p.playlist) return;
     e.preventDefault(); e.stopPropagation();
     plUpdate(p, { items: [...plItems(p), pid] });
+  });
+
+  function refreshLink(p) {
+    api('POST', `/api/presentations/${p.id}/refresh`).then(() => toast('กำลังดึงจากต้นทาง…'), (e) => toast(e.message));
+  }
+
+  // ---------- เพิ่มลิงก์ ----------
+  const linkDlg = $('#linkDialog');
+  let inspectTimer = 0, inspected = null;
+  function openLinkDialog(url = '') {
+    $('#linkUrl').value = url;
+    $('#linkName').value = '';
+    inspected = null;
+    renderInspect(null, '');
+    linkDlg.showModal();
+    if (url) inspectNow(); else $('#linkUrl').focus();
+  }
+  function renderInspect(info, err) {
+    const box = $('#linkDetect');
+    box.className = 'detect' + (err ? ' bad' : info ? ' ok' : '');
+    box.textContent = err || (info ? `พบ ${info.source}${info.isPlaylist ? ' · จะสร้างเป็น Playlist' : ''}` : 'วางลิงก์ Google Slides, Drive, Dropbox, OneDrive, YouTube, หน้าเว็บ, .m3u8 …');
+    if (info && info.note) box.append(el('small', {}, info.note));
+    const copy = $('#linkModeCopy'), live = $('#linkModeLive');
+    copy.disabled = !info || !info.canCopy;
+    live.disabled = !info || !info.canLive;
+    if (info) (info.recommended === 'live' || !info.canCopy ? live : copy).checked = true;
+    $('#linkSyncRow').hidden = !info || !copy.checked || info.isPlaylist;
+    $('#linkAdd').disabled = !info || (!info.canCopy && !info.canLive);
+  }
+  async function inspectNow() {
+    const url = $('#linkUrl').value.trim();
+    if (!url) { renderInspect(null, ''); return; }
+    try { inspected = await api('POST', '/api/links/inspect', { url }); renderInspect(inspected, ''); }
+    catch (e) { inspected = null; renderInspect(null, e.message); }
+  }
+  $('#linkUrl').addEventListener('input', () => { clearTimeout(inspectTimer); inspectTimer = setTimeout(inspectNow, 300); });
+  linkDlg.addEventListener('change', (e) => { if (e.target.name === 'linkMode') $('#linkSyncRow').hidden = !$('#linkModeCopy').checked || (inspected && inspected.isPlaylist); });
+  $('#linkCancel').onclick = () => linkDlg.close();
+  $('#linkForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#linkAdd');
+    btn.disabled = true;
+    try {
+      const meta = await api('POST', '/api/links', {
+        url: $('#linkUrl').value.trim(),
+        mode: $('#linkModeLive').checked ? 'live' : 'copy',
+        name: $('#linkName').value.trim() || undefined,
+        sync: $('#linkSync').checked,
+      });
+      linkDlg.close();
+      browseId = meta.id; safeSet('ps.browse', meta.id);
+      renderLibrary(); renderThumbs();
+      toast(meta.status === 'processing' ? 'กำลังดึงไฟล์จากลิงก์…' : 'เพิ่มลิงก์แล้ว');
+    } catch (err) { renderInspect(inspected, err.message); }
+    finally { btn.disabled = false; }
+  });
+  $('#btnAddLink').onclick = () => openLinkDialog();
+  // วางลิงก์ (Ctrl+V) ที่ไหนก็ได้ในหน้า = เปิดหน้าต่างเพิ่มลิงก์
+  document.addEventListener('paste', (e) => {
+    if (e.target.closest('input, textarea, select') || linkDlg.open) return;
+    const text = (e.clipboardData.getData('text') || '').trim();
+    if (/^https?:\/\/\S+$/i.test(text)) { e.preventDefault(); openLinkDialog(text); }
   });
 
   async function createPlaylist() {

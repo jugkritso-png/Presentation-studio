@@ -21,8 +21,9 @@
   <!-- คลังไฟล์ -->
   <aside class="panel library">
     <div class="panel-head">
-      <h2>คลังงานนำเสนอ</h2>
+      <h2>คลัง</h2>
       <span class="head-actions">
+        <button class="btn small" id="btnAddLink" type="button" title="เพิ่มลิงก์จากแหล่งอื่น (หรือกด Ctrl+V วางลิงก์)">+ ลิงก์</button>
         <button class="btn small" id="btnNewPlaylist" type="button" title="สร้าง Playlist วิดีโอ">+ Playlist</button>
         <label class="btn primary small" for="fileInput" title="อัปโหลด PPTX / PDF / วิดีโอ">+ ไฟล์</label>
       </span>
@@ -90,6 +91,27 @@
     </div>
   </aside>
 </main>
+
+<dialog id="linkDialog" aria-labelledby="linkTitle">
+  <form id="linkForm" method="dialog">
+    <h3 id="linkTitle">เพิ่มลิงก์เข้าคลัง</h3>
+    <label>ลิงก์<input id="linkUrl" type="url" required placeholder="https://" autocomplete="off"></label>
+    <div id="linkDetect" class="detect" role="status"></div>
+    <fieldset>
+      <legend>วิธีใช้ลิงก์</legend>
+      <label class="opt"><input type="radio" name="linkMode" id="linkModeCopy" value="copy">
+        <span><b>ดึงมาเก็บ</b><small>แปลงเป็นสไลด์/วิดีโอในเครื่อง ไม่ต้องใช้เน็ตตอนออกอากาศ</small></span></label>
+      <label class="opt"><input type="radio" name="linkMode" id="linkModeLive" value="live">
+        <span><b>แสดงสด</b><small>เปิดจากต้นทางตรง ๆ อัปเดตทันที ต้องมีเน็ตตลอด</small></span></label>
+    </fieldset>
+    <label class="row mini" id="linkSyncRow"><input type="checkbox" id="linkSync" checked> ซิงก์จากต้นทางทุก 5 นาที (ไม่เปลี่ยนรายการที่กำลังออกอากาศจนกว่าจะกดอัปเดต)</label>
+    <label>ชื่อในคลัง (ไม่ใส่ = ใช้ชื่อไฟล์)<input id="linkName" type="text" maxlength="200"></label>
+    <div class="dlg-actions">
+      <button type="button" class="btn" id="linkCancel">ยกเลิก</button>
+      <button type="submit" class="btn primary" id="linkAdd" disabled>เพิ่มเข้าคลัง</button>
+    </div>
+  </form>
+</dialog>
 
 <template id="outputTpl">
   <div class="out-card">

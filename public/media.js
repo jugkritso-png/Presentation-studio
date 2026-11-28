@@ -42,6 +42,9 @@ window.PSMedia = (() => {
     return p.status === 'ready' ? { p, slide: ref.slide } : null;
   }
 
+  const isLive = (p) => !!(p && p.link && p.link.mode === 'live');
+  const rev = (p) => (p && p.rev ? `?v=${p.rev}` : '');
+
   /** ความยาวของรายการต้นทาง (วิดีโอ = ความยาวคลิป, ภาพนิ่ง = imageSeconds) */
   function itemDuration(src, def) {
     const v = (src.videos || []).find((x) => x.slide === 1);
@@ -55,7 +58,7 @@ window.PSMedia = (() => {
     return videosOn(p, slide).map((v) => {
       const el = document.createElement('video');
       el.className = 'ps-video';
-      el.src = `/media/${p.id}/${v.file}`;
+      el.src = `/media/${p.id}/${v.file}${rev(p)}`;
       el.preload = 'auto';
       el.playsInline = true;
       el.muted = true;
@@ -173,5 +176,63 @@ window.PSMedia = (() => {
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
-  return { resolve, itemDuration, serverNow, onTime, startClockSync, videosOn, buildVideos, playStateFor, position, sync, unlockAudio, stop, fitBox, fmt };
+  // ---------- แสดงสด: หน้าเว็บ / YouTube / Vimeo / HLS ----------
+  let hlsLoading = null;
+  function loadHls() {
+    if (window.Hls) return Promise.resolve(window.Hls);
+    if (!hlsLoading) {
+      hlsLoading = new Promise((ok, fail) => {
+        const sc = document.createElement('script');
+        sc.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js';
+        sc.onload = () => ok(window.Hls);
+        sc.onerror = () => fail(new Error('โหลด hls.js ไม่ได้'));
+        document.head.append(sc);
+      });
+    }
+    return hlsLoading;
+  }
+
+  /** สร้างเนื้อหาแบบสดใน box คืน element หลัก */
+  function buildLive(box, p, opt) {
+    const link = p.link;
+    const kind = link.liveKind || 'web';
+    if (kind === 'hls') {
+      const v = document.createElement('video');
+      v.className = 'ps-live';
+      v.autoplay = true; v.playsInline = true; v.muted = !opt.audio;
+      Object.assign(v.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: 'contain', background: '#000' });
+      const url = link.embedUrl || link.url;
+      if (v.canPlayType('application/vnd.apple.mpegurl')) v.src = url;
+      else loadHls().then((Hls) => {
+        if (!Hls.isSupported()) return;
+        const h = new Hls({ lowLatencyMode: true });
+        h.loadSource(url); h.attachMedia(v);
+        v._hls = h;
+      }).catch((e) => console.warn(e));
+      v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+      box.append(v);
+      return v;
+    }
+    let src = link.embedUrl || link.url;
+    if (kind === 'youtube') src += `&mute=${opt.audio ? 0 : 1}`;
+    if (kind === 'vimeo') src += `&muted=${opt.audio ? 0 : 1}`;
+    const f = document.createElement('iframe');
+    f.className = 'ps-live';
+    f.src = src;
+    f.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
+    f.referrerPolicy = 'no-referrer';
+    f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation allow-forms');
+    Object.assign(f.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', border: '0', background: '#fff' });
+    box.append(f);
+    return f;
+  }
+
+  function stopLive(el) {
+    if (!el) return;
+    if (el._hls) el._hls.destroy();
+    if (el.tagName === 'VIDEO') { el.pause(); el.removeAttribute('src'); el.load(); }
+    else el.src = 'about:blank';
+  }
+
+  return { resolve, itemDuration, isLive, rev, buildLive, stopLive, serverNow, onTime, startClockSync, videosOn, buildVideos, playStateFor, position, sync, unlockAudio, stop, fitBox, fmt };
 })();

@@ -42,6 +42,7 @@ pub struct Converter {
     pub pdftoppm: Option<PathBuf>,
     pub ffmpeg: Option<PathBuf>,
     pub ffprobe: Option<PathBuf>,
+    pub ytdlp: Option<PathBuf>,
     /// LibreOffice ทำงานพร้อมกันหลาย instance ไม่ได้ดี จึงแปลงทีละไฟล์
     office_lock: Mutex<()>,
 }
@@ -62,7 +63,8 @@ impl Converter {
             .or_else(|| find_binary(&["pdftoppm"], &[]));
         let ffmpeg = std::env::var_os("FFMPEG_PATH").map(PathBuf::from).or_else(|| find_binary(&["ffmpeg"], &[]));
         let ffprobe = std::env::var_os("FFPROBE_PATH").map(PathBuf::from).or_else(|| find_binary(&["ffprobe"], &[]));
-        Self { soffice, pdftoppm, ffmpeg, ffprobe, office_lock: Mutex::new(()) }
+        let ytdlp = std::env::var_os("YTDLP_PATH").map(PathBuf::from).or_else(|| find_binary(&["yt-dlp"], &[]));
+        Self { soffice, pdftoppm, ffmpeg, ffprobe, ytdlp, office_lock: Mutex::new(()) }
     }
 
     pub async fn convert(&self, input: &Path, work_dir: &Path, width: u32) -> Result<ConvertResult, String> {
@@ -270,6 +272,43 @@ impl Converter {
         rename_sequence(slides, "rawthumb-", "thumb-", ".jpg").await?;
         Ok(pages)
     }
+}
+
+/// ดาวน์โหลดวิดีโอ/playlist ด้วย yt-dlp → [(ไฟล์, ชื่อคลิป)]
+pub async fn ytdlp_download(ytdlp: &Path, url: &str, out_dir: &Path, max_items: u32) -> Result<Vec<(PathBuf, String)>, String> {
+    tokio::fs::create_dir_all(out_dir).await.map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(ytdlp);
+    cmd.args([
+        "--no-progress", "--no-warnings", "--restrict-filenames", "--no-overwrites",
+        "-f", "b[ext=mp4]/bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b",
+        "--merge-output-format", "mp4",
+        "--playlist-end", &max_items.to_string(),
+        "--print", "after_move:%(filepath)s\t%(title)s",
+        "-o",
+    ])
+    .arg(out_dir.join("%(playlist_index|0)03d-%(id)s.%(ext)s"))
+    .arg(url)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(3 * 3600), cmd.output())
+        .await
+        .map_err(|_| "yt-dlp ใช้เวลานานเกินกำหนด".to_string())?
+        .map_err(|e| format!("เรียก yt-dlp ไม่สำเร็จ: {e}"))?;
+    let mut files = Vec::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let (path, title) = line.split_once('\t').unwrap_or((line, ""));
+        let p = PathBuf::from(path.trim());
+        if p.is_file() {
+            files.push((p, title.trim().to_string()));
+        }
+    }
+    if files.is_empty() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("yt-dlp ดาวน์โหลดไม่สำเร็จ: {}", err.trim().chars().take(300).collect::<String>()));
+    }
+    Ok(files)
 }
 
 async fn run(mut cmd: Command, limit: Duration) -> Result<(), String> {
