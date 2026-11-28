@@ -1,0 +1,15 @@
+Presentation Studio สำหรับ Linux
+================================
+
+1) ติดตั้งเครื่องมือแปลงไฟล์ (ทำครั้งเดียว)
+     Ubuntu/Debian: sudo apt install libreoffice-impress poppler-utils ffmpeg fonts-thai-tlwg
+     Fedora:        sudo dnf install libreoffice-impress poppler-utils ffmpeg
+
+2) เปิดโปรแกรม:  ./start.sh   (หรือ ./presentation-studio)
+   แล้วเปิด http://localhost:3000
+
+3) เปิดจอ LED / Live Stream
+   คัดลอกลิงก์จากการ์ด Output ในหน้าควบคุม ไปเปิดบนเครื่องที่ต่อจอ หรือใส่ใน OBS (Browser Source)
+
+ไฟล์ที่อัปโหลดเก็บในโฟลเดอร์ data ข้างโปรแกรม · ปิดโปรแกรม: Ctrl+C
+คู่มือเต็ม: README.md

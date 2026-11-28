@@ -1,0 +1,16 @@
+# docker compose up -d   แล้วเปิด http://localhost:3000
+services:
+  presentation-studio:
+    image: ghcr.io/jugkritso-png/presentation-studio:latest
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - ps-data:/data
+    environment:
+      # ตั้งรหัสผ่านถ้าจะเปิดให้เข้าจากนอกวง LAN
+      # ADMIN_PASSWORD: "เปลี่ยนเป็นรหัสที่เดายาก"
+      SLIDE_WIDTH: "1920"
+    restart: unless-stopped
+volumes:
+  ps-data:

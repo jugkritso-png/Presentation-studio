@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Presentation Studio</title>
+<link rel="stylesheet" href="/static/control.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">▶</span> Presentation Studio</div>
+  <div class="conn" id="conn"><span class="dot"></span><span id="connText">กำลังเชื่อมต่อ…</span></div>
+  <div class="spacer"></div>
+  <div class="clock" id="clock">--:--:--</div>
+  <button class="btn" id="btnClear" title="ล้าง Program (ไม่แสดงสไลด์)">ล้างจอ</button>
+  <button class="btn danger" id="btnBlackAll" title="ดับจอทุก Output (คีย์ B)">BLACKOUT ทั้งหมด</button>
+  <form id="logoutForm" method="post" action="/logout" hidden><button class="btn" title="ออกจากระบบ">ออกจากระบบ</button></form>
+</header>
+
+<main class="layout">
+  <!-- คลังไฟล์ -->
+  <aside class="panel library">
+    <div class="panel-head">
+      <h2>คลัง</h2>
+      <span class="head-actions">
+        <button class="btn small" id="btnAddLink" type="button" title="เพิ่มลิงก์จากแหล่งอื่น (หรือกด Ctrl+V วางลิงก์)">+ ลิงก์</button>
+        <button class="btn small" id="btnNewPlaylist" type="button" title="สร้าง Playlist วิดีโอ">+ Playlist</button>
+        <label class="btn primary small" for="fileInput" title="อัปโหลด PPTX / PDF / วิดีโอ">+ ไฟล์</label>
+      </span>
+      <input type="file" id="fileInput" multiple hidden accept=".ppt,.pptx,.pps,.ppsx,.pptm,.odp,.key,.pdf,.png,.jpg,.jpeg,.webp,.mp4,.m4v,.webm,.mov,.mkv,.avi,.wmv,.mpg,.mpeg">
+    </div>
+    <div class="drop" id="drop">ลากไฟล์ PPTX / PDF / วิดีโอ มาวางที่นี่</div>
+    <div id="uploads"></div>
+    <ul class="lib-list" id="libList"></ul>
+    <div class="caps" id="caps"></div>
+  </aside>
+
+  <!-- มอนิเตอร์ + สไลด์ -->
+  <section class="center">
+    <div class="monitors">
+      <div class="monitor preview">
+        <div class="mon-label"><span class="tag pv">PREVIEW</span><span id="pvInfo">—</span></div>
+        <div class="screen"><img id="pvImg" alt=""><div class="empty">ยังไม่ได้เลือก</div></div>
+      </div>
+      <div class="monitor program">
+        <div class="mon-label"><span class="tag pgm">PROGRAM</span><span id="pgmInfo">—</span></div>
+        <div class="screen" id="pgmScreen"><img id="pgmImg" alt=""><div class="vbox" id="pgmBox"></div><div class="empty">ไม่มีสไลด์ออกอากาศ</div></div>
+      </div>
+    </div>
+
+    <div class="transport">
+      <button class="btn" id="btnFirst" title="สไลด์แรก (Home)">⏮</button>
+      <button class="btn big" id="btnPrev" title="ก่อนหน้า (← / PageUp)">◀ ก่อนหน้า</button>
+      <button class="btn take" id="btnTake" title="ส่ง Preview ขึ้น Program (Enter)">TAKE</button>
+      <button class="btn big" id="btnNext" title="ถัดไป (→ / PageDown / Space)">ถัดไป ▶</button>
+      <button class="btn" id="btnLast" title="สไลด์สุดท้าย (End)">⏭</button>
+      <button class="btn small" id="btnVideoFirst" aria-pressed="true" title="กดถัดไปบนสไลด์ที่มีวิดีโอแบบคลิกเพื่อเล่น จะเล่นวิดีโอก่อน (แบบ PowerPoint)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l8 7-8 7z"/><path d="M15 6l6 6-6 6"/></svg>วิดีโอก่อน
+      </button>
+      <label class="toggle" title="คลิกสไลด์แล้วออกอากาศทันที ไม่ต้องกด TAKE">
+        <input type="checkbox" id="directMode"> คลิกแล้วออกอากาศทันที
+      </label>
+    </div>
+
+    <div class="panel media-panel" id="mediaPanel" hidden>
+      <div class="panel-head">
+        <h2 id="mediaTitle">วิดีโอ</h2>
+        <div class="hint">เล่น/หยุดทั้งหมด <kbd>P</kbd> · ซิงก์ทุกจอ</div>
+      </div>
+      <div id="mediaRows"></div>
+    </div>
+
+    <div class="panel slides-panel">
+      <div class="panel-head">
+        <h2 id="browseTitle">สไลด์</h2>
+        <div class="hint">คลิก = เตรียม (Preview) · ดับเบิลคลิก = ออกอากาศ</div>
+      </div>
+      <div class="pl-bar" id="plBar" hidden></div>
+      <div class="thumbs" id="thumbs"><div class="placeholder">เลือกงานนำเสนอจากคลังทางซ้าย</div></div>
+    </div>
+  </section>
+
+  <!-- Outputs -->
+  <aside class="panel outputs">
+    <div class="panel-head"><h2>Outputs</h2></div>
+    <div id="outputs"></div>
+    <div class="help">
+      <b>วิธีต่อใช้งาน</b>
+      <p><b>จอ LED:</b> เปิดลิงก์ <code>/output/led</code> ในเบราว์เซอร์บนจอที่ต่อเข้า LED processor แล้วกด <kbd>F</kbd> เพื่อเต็มจอ</p>
+      <p><b>Live Stream:</b> ใน OBS เพิ่ม <i>Browser Source</i> (หรือ vMix: <i>Web Browser</i> input) ใส่ลิงก์ <code>/output/stream</code> ขนาด 1920×1080</p>
+    </div>
+  </aside>
+</main>
+
+<dialog id="linkDialog" aria-labelledby="linkTitle">
+  <form id="linkForm" method="dialog">
+    <h3 id="linkTitle">เพิ่มลิงก์เข้าคลัง</h3>
+    <label>ลิงก์<input id="linkUrl" type="url" required placeholder="https://" autocomplete="off"></label>
+    <div id="linkDetect" class="detect" role="status"></div>
+    <fieldset>
+      <legend>วิธีใช้ลิงก์</legend>
+      <label class="opt"><input type="radio" name="linkMode" id="linkModeCopy" value="copy">
+        <span><b>ดึงมาเก็บ</b><small>แปลงเป็นสไลด์/วิดีโอในเครื่อง ไม่ต้องใช้เน็ตตอนออกอากาศ</small></span></label>
+      <label class="opt"><input type="radio" name="linkMode" id="linkModeLive" value="live">
+        <span><b>แสดงสด</b><small>เปิดจากต้นทางตรง ๆ อัปเดตทันที ต้องมีเน็ตตลอด</small></span></label>
+    </fieldset>
+    <label class="row mini" id="linkSyncRow"><input type="checkbox" id="linkSync" checked> ซิงก์จากต้นทางทุก 5 นาที (ไม่เปลี่ยนรายการที่กำลังออกอากาศจนกว่าจะกดอัปเดต)</label>
+    <label>ชื่อในคลัง (ไม่ใส่ = ใช้ชื่อไฟล์)<input id="linkName" type="text" maxlength="200"></label>
+    <div class="dlg-actions">
+      <button type="button" class="btn" id="linkCancel">ยกเลิก</button>
+      <button type="submit" class="btn primary" id="linkAdd" disabled>เพิ่มเข้าคลัง</button>
+    </div>
+  </form>
+</dialog>
+
+<template id="outputTpl">
+  <div class="out-card">
+    <div class="out-head">
+      <span class="out-dot"></span>
+      <b class="out-label"></b>
+      <span class="out-clients"></span>
+    </div>
+    <div class="out-mon"><img alt=""><div class="out-badge"></div></div>
+    <div class="out-actions">
+      <button class="btn small" data-act="blackout">Blackout</button>
+      <button class="btn small" data-act="freeze" title="ค้างภาพปัจจุบันไว้ แม้ Program จะเปลี่ยน">Freeze</button>
+      <button class="btn small" data-act="testPattern" title="แสดงภาพทดสอบ สำหรับปรับตำแหน่ง/ขนาด">Test</button>
+      <button class="btn small" data-act="identify" title="แสดงชื่อ Output บนจอปลายทาง">ระบุจอ</button>
+    </div>
+    <div class="out-url">
+      <input readonly class="url">
+      <button class="btn small" data-act="copy" title="คัดลอกลิงก์">คัดลอก</button>
+      <a class="btn small" target="_blank" rel="noopener" data-act="open" title="เปิดในแท็บใหม่">เปิด ↗</a>
+    </div>
+    <details class="out-settings">
+      <summary>ตั้งค่าการแสดงผล</summary>
+      <div class="grid">
+        <label>ชื่อ<input data-k="label" type="text"></label>
+        <label>การจัดภาพ
+          <select data-k="fit">
+            <option value="contain">พอดีจอ (Contain)</option>
+            <option value="cover">เต็มจอ ตัดขอบ (Cover)</option>
+            <option value="fill">ยืดเต็ม (Stretch)</option>
+          </select>
+        </label>
+        <label>Transition
+          <select data-k="transition"><option value="fade">Fade</option><option value="cut">Cut</option></select>
+        </label>
+        <label>เวลา (ms)<input data-k="transitionMs" type="number" min="0" max="5000" step="50"></label>
+        <label>สีพื้นหลัง
+          <span class="row"><input data-k="background" type="color"><span class="mini"><input type="checkbox" data-k="transparent"> โปร่งใส</span></span>
+        </label>
+        <label>มุมโค้ง (px)<input data-k="radius" type="number" min="0" max="200"></label>
+        <label>เสียงวิดีโอ
+          <span class="row mini"><input type="checkbox" data-k="audio"> ส่งเสียงจากจอนี้</span>
+        </label>
+        <label>ระดับเสียง <output data-o="volume"></output>%<input data-k="volume" type="range" min="0" max="100"></label>
+        <label class="wide"><span>ขนาดสไลด์ <output data-o="scale"></output>%</span><input data-k="scale" type="range" min="10" max="100"></label>
+        <label class="wide"><span>ตำแหน่งแนวนอน <output data-o="alignX"></output>%</span><input data-k="alignX" type="range" min="0" max="100"></label>
+        <label class="wide"><span>ตำแหน่งแนวตั้ง <output data-o="alignY"></output>%</span><input data-k="alignY" type="range" min="0" max="100"></label>
+        <div class="wide sub">พื้นที่แสดงผล (พิกเซลจริง) — ใส่ 0 = เต็มหน้าต่าง · ใช้กับ pixel map ของ LED processor</div>
+        <label>กว้าง (px)<input data-k="canvasWidth" type="number" min="0"></label>
+        <label>สูง (px)<input data-k="canvasHeight" type="number" min="0"></label>
+        <label>Offset X<input data-k="offsetX" type="number"></label>
+        <label>Offset Y<input data-k="offsetY" type="number"></label>
+        <div class="wide presets">
+          <span class="sub">ค่าด่วน:</span>
+          <button class="btn tiny" data-preset="full">เต็มจอ</button>
+          <button class="btn tiny" data-preset="pipR">PIP ขวา</button>
+          <button class="btn tiny" data-preset="pipL">PIP ซ้าย</button>
+          <button class="btn tiny" data-preset="reset">รีเซ็ต</button>
+        </div>
+      </div>
+    </details>
+  </div>
+</template>
+
+<script src="/static/media.js"></script>
+<script src="/static/control.js"></script>
+</body>
+</html>
