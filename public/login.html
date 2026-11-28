@@ -4,19 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>เข้าสู่ระบบ · Presentation Studio</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600;700&amp;family=Inter:wght@400;600;700&amp;display=swap">
 <style>
-  :root { --bg:#0e1014; --panel:#171a21; --line:#2b303b; --text:#e6e8ec; --muted:#8b92a1; --accent:#3d8bfd; --pgm:#e5383b; color-scheme: dark; }
+  :root { --bg:#090b0f; --panel:#11141a; --line:#242a35; --line-2:#2f3644; --well:#07090c; --text:#e7eaf0; --muted:#8b94a7; --accent:#2f6fe8; --accent-line:#4f86f0; --pgm:#ef4444; color-scheme: dark; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
-  body { background: var(--bg); color: var(--text); font: 14px/1.5 "Noto Sans Thai", "Sarabun", system-ui, -apple-system, "Segoe UI", sans-serif;
+  body { background: var(--bg); color: var(--text); font: 14px/1.57 "Inter", "IBM Plex Sans Thai", "Noto Sans Thai", system-ui, -apple-system, "Segoe UI", sans-serif;
     display: grid; place-items: center; padding: 16px; }
-  form { width: 100%; max-width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 28px 24px; display: flex; flex-direction: column; gap: 16px; }
+  form { width: 100%; max-width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 28px 24px; display: flex; flex-direction: column; gap: 16px; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; }
   .logo { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; background: var(--pgm); }
   .logo i { width: 10px; height: 10px; border-radius: 50%; background: var(--bg); }
   label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
-  input { height: 44px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line); background: #090b0f; color: var(--text); font: inherit; font-size: 15px; }
-  input:focus-visible, button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+  input { height: 44px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--well); color: var(--text); font: inherit; font-size: 15px; }
+  input:focus-visible, button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-line); }
   button { height: 44px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; font-size: 15px; cursor: pointer; }
   .err { display: none; padding: 10px 12px; border-radius: 6px; background: #3a1416; color: #ffb3b5; font-size: 13px; }
   .err.on { display: block; }

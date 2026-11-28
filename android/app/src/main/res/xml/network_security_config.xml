@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- เซิร์ฟเวอร์ในสตูดิโอมักเป็น http://192.168.x.x:3000 ในวง LAN จึงอนุญาต http -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

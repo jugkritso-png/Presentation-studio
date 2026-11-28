@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Presentation Studio</title>
+<style>
+  :root {
+    --bg: #090b0f; --panel: #11141a; --panel-2: #171b23; --panel-3: #1e232d; --well: #07090c;
+    --line: #242a35; --line-2: #2f3644; --text: #e7eaf0; --muted: #8b94a7; --dim: #7d8699;
+    --accent: #2f6fe8; --accent-line: #4f86f0; --accent-text: #7fa6ff; --accent-soft: #1b2a4a;
+    --pgm: #ef4444; --pv: #22c55e; --pv-soft: #0f2a1a; --pgm-soft: #2a1215;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font: 15px/1.55 system-ui, "Noto Sans Thai", sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: max(24px, env(safe-area-inset-top)) 16px 32px; display: flex; flex-direction: column; gap: 20px; }
+  .brand { display: flex; align-items: center; gap: 12px; font-size: 20px; font-weight: 700; }
+  .logo { width: 36px; height: 36px; border-radius: 9px; background: var(--pgm); display: grid; place-items: center; }
+  .logo::after { content: ""; width: 13px; height: 13px; border-radius: 50%; background: var(--bg); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  h2 { margin: 0; font-size: 16px; }
+  p.sub { margin: 0; color: var(--muted); font-size: 13px; }
+  label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 500; }
+  input, select { height: 48px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--well); color: var(--text); font: 16px ui-monospace, monospace; }
+  select { font-family: inherit; }
+  input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-line); }
+  .status { min-height: 20px; font-size: 13px; }
+  .status.ok { color: var(--pv); } .status.bad { color: #ff8a8c; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  button, .btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 64px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); font: 600 15px/1.3 inherit; text-align: left; cursor: pointer; text-decoration: none; }
+  button small, .btn small { color: var(--muted); font-weight: 400; font-size: 12px; }
+  button.primary { grid-column: 1 / -1; background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary small { color: #dbe6ff; }
+  button:active, .btn:active { transform: translateY(1px); }
+  .recent { display: flex; flex-wrap: wrap; gap: 8px; }
+  .recent button { min-height: 40px; flex-direction: row; align-items: center; padding: 0 12px; font: 500 13px ui-monospace, monospace; border-radius: 999px; }
+  .demo { border-color: var(--line); background: var(--panel); }
+  footer { color: var(--dim); font-size: 12px; text-align: center; }
+  @media (max-width: 380px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><span class="logo" aria-hidden="true"></span>Presentation Studio</div>
+
+  <section class="card" aria-labelledby="srvTitle">
+    <h2 id="srvTitle">เซิร์ฟเวอร์ในสตูดิโอ</h2>
+    <p class="sub">ใส่ที่อยู่ที่โปรแกรม Presentation Studio แสดงตอนเปิด เช่น 192.168.1.50:3000 หรือลิงก์ https://…</p>
+    <label>ที่อยู่เซิร์ฟเวอร์
+      <input id="server" type="url" inputmode="url" autocomplete="url" placeholder="192.168.1.50:3000" autocapitalize="off" spellcheck="false">
+    </label>
+    <div class="recent" id="recent"></div>
+    <div class="status" id="status" role="status"></div>
+    <div class="grid">
+      <button class="primary" data-go="/">หน้าควบคุม<small>สั่งสไลด์ วิดีโอ Playlist และจอทั้งหมด</small></button>
+      <button data-go="/output/led">จอ LED<small>เต็มจอ ไม่ดับจอ</small></button>
+      <button data-go="/output/stream">Live Stream<small>จอส่งเข้าระบบสตรีม</small></button>
+    </div>
+    <label>ใช้เครื่องนี้เป็นจออื่น
+      <select id="custom">
+        <option value="">เลือกชื่อจอ…</option>
+        <option value="presenter">presenter (จอผู้พูด)</option>
+        <option value="lobby">lobby (ทีวีหน้างาน)</option>
+        <option value="led2">led2 (จอ LED ที่ 2)</option>
+      </select>
+    </label>
+  </section>
+
+  <section class="card" aria-labelledby="demoTitle">
+    <h2 id="demoTitle">ยังไม่มีเซิร์ฟเวอร์?</h2>
+    <p class="sub">ลองเว็บเดโมได้เลย ระบบจำลองในเครื่องพร้อมไฟล์ตัวอย่าง</p>
+    <a class="btn demo" href="https://jugkritso-png.github.io/Presentation-studio/">ลองเว็บเดโม<small>jugkritso-png.github.io/Presentation-studio</small></a>
+  </section>
+
+  <footer>กดปุ่มย้อนกลับเพื่อกลับมาหน้านี้ · ติดตั้งเซิร์ฟเวอร์บนคอมพิวเตอร์: ดู README บน GitHub</footer>
+</main>
+<script>
+(() => {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const input = $('#server'), status = $('#status');
+  const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+  const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
+  let recent = load('servers', []);
+  input.value = recent[0] || '';
+
+  // "192.168.1.50" → "http://192.168.1.50:3000"
+  function normalize(raw) {
+    let v = (raw || '').trim().replace(/\/+$/, '');
+    if (!v) return '';
+    if (!/^https?:\/\//i.test(v)) v = 'http://' + v;
+    try {
+      const u = new URL(v);
+      if (u.protocol === 'http:' && !u.port && /^(\d+\.){3}\d+$|^localhost$|\.local$/.test(u.hostname)) u.port = '3000';
+      return u.origin + u.pathname.replace(/\/+$/, '');
+    } catch { return ''; }
+  }
+
+  function renderRecent() {
+    const box = $('#recent');
+    box.replaceChildren(...recent.slice(0, 4).map((r) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = r.replace(/^https?:\/\//, '');
+      b.onclick = () => { input.value = r; check(); };
+      return b;
+    }));
+  }
+
+  let checkSeq = 0;
+  async function check() {
+    const base = normalize(input.value);
+    const seq = ++checkSeq;
+    if (!base) { status.textContent = ''; status.className = 'status'; return; }
+    status.textContent = 'กำลังตรวจการเชื่อมต่อ…'; status.className = 'status';
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    try {
+      await fetch(base + '/static/control.css', { mode: 'no-cors', signal: ctrl.signal, cache: 'no-store' });
+      if (seq === checkSeq) { status.textContent = '● เชื่อมต่อเซิร์ฟเวอร์ได้'; status.className = 'status ok'; }
+    } catch {
+      if (seq === checkSeq) { status.textContent = 'ยังเชื่อมต่อไม่ได้ — ตรวจว่าโทรศัพท์อยู่ Wi-Fi เดียวกับเซิร์ฟเวอร์ และโปรแกรมเปิดอยู่'; status.className = 'status bad'; }
+    } finally { clearTimeout(timer); }
+  }
+  let t;
+  input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(check, 500); });
+
+  function go(path) {
+    const base = normalize(input.value);
+    if (!base) { status.textContent = 'ใส่ที่อยู่เซิร์ฟเวอร์ก่อน'; status.className = 'status bad'; input.focus(); return; }
+    recent = [base, ...recent.filter((r) => r !== base)].slice(0, 6);
+    save('servers', recent);
+    location.href = base + path;
+  }
+  document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go)));
+  $('#custom').addEventListener('change', (e) => { if (e.target.value) go('/output/' + e.target.value); });
+  renderRecent();
+  if (input.value) check();
+})();
+</script>
+</body>
+</html>

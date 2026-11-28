@@ -223,6 +223,41 @@ pub struct StudioState {
     pub settings: Settings,
     /// Playlist ที่กำลังอยู่บน Program
     pub playlist: Option<PlaylistRun>,
+    /// ลำดับรายการของงาน
+    pub rundown: Rundown,
+}
+
+/// หนึ่งช่วงในลำดับรายการ (Rundown)
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RundownItem {
+    pub id: String,
+    pub title: String,
+    /// สื่อที่เปิดเมื่อถึงช่วงนี้ (สไลด์ / คลิป / Playlist / หน้าเว็บ) ไม่มี = ช่วงพูดเปล่า
+    pub pid: Option<String>,
+    /// หน้าเริ่มต้นของสื่อ
+    pub slide: u32,
+    pub presenter: String,
+    /// เวลาตามแผน (วินาที)
+    pub planned: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Rundown {
+    pub title: String,
+    /// เวลาเริ่มงานตามแผน "HH:MM" (ว่าง = นับจากกด GO ครั้งแรก)
+    pub start_time: String,
+    pub items: Vec<RundownItem>,
+    /// ช่วงที่กำลังออกอากาศ
+    pub current: Option<String>,
+    /// เวลาเซิร์ฟเวอร์ที่ช่วงปัจจุบันเริ่ม (ms)
+    pub item_started: i64,
+    pub show_started: Option<i64>,
+    /// กำลังพักงาน (Hold) ตั้งแต่เวลานี้
+    pub held_at: Option<i64>,
+    /// เวลาจริงของช่วงที่จบแล้ว (ms)
+    pub actuals: BTreeMap<String, i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -245,7 +280,7 @@ impl Default for StudioState {
         for n in ["led", "stream"] {
             outputs.insert(n.to_string(), OutputSettings::for_name(n));
         }
-        Self { program: None, preview: None, outputs, media: None, settings: Settings::default(), playlist: None }
+        Self { program: None, preview: None, outputs, media: None, settings: Settings::default(), playlist: None, rundown: Rundown::default() }
     }
 }
 
@@ -336,6 +371,10 @@ impl Studio {
     /// ลบการอ้างอิงถึง presentation ที่ถูกลบ คืนค่า true ถ้าสถานะเปลี่ยน
     pub fn forget(&mut self, pid: &str) -> bool {
         let mut changed = false;
+        for it in self.state.rundown.items.iter_mut().filter(|it| it.pid.as_deref() == Some(pid)) {
+            it.pid = None;
+            changed = true;
+        }
         for r in [&mut self.state.program, &mut self.state.preview] {
             if r.as_ref().is_some_and(|x| x.pid == pid) {
                 *r = None;
@@ -504,6 +543,89 @@ impl Studio {
         }
         self.sync_media(now);
         self.sync_playlist(prev, now);
+    }
+
+    fn rundown_update(&mut self, msg: &Value) -> bool {
+        let rd = &mut self.state.rundown;
+        let mut changed = false;
+        if let Some(t) = msg.get("title").and_then(Value::as_str) {
+            rd.title = t.trim().chars().take(200).collect();
+            changed = true;
+        }
+        if let Some(t) = msg.get("startTime").and_then(Value::as_str) {
+            let t = t.trim();
+            let valid = t.is_empty()
+                || (t.len() == 5 && t.as_bytes()[2] == b':' && t[..2].parse::<u8>().is_ok_and(|h| h < 24) && t[3..].parse::<u8>().is_ok_and(|m| m < 60));
+            if !valid {
+                return false;
+            }
+            rd.start_time = t.to_string();
+            changed = true;
+        }
+        if let Some(arr) = msg.get("items").and_then(Value::as_array) {
+            let mut seen = std::collections::HashSet::new();
+            let items: Vec<RundownItem> = arr
+                .iter()
+                .take(300)
+                .map(|v| {
+                    let mut id: String = v.get("id").and_then(Value::as_str).unwrap_or("").chars().take(32).collect();
+                    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || seen.contains(&id) {
+                        id = format!("r{:08x}", rand::random::<u32>());
+                    }
+                    seen.insert(id.clone());
+                    let pid = v.get("pid").and_then(Value::as_str).filter(|p| self.library.contains_key(*p)).map(String::from);
+                    RundownItem {
+                        id,
+                        title: v.get("title").and_then(Value::as_str).unwrap_or("").trim().chars().take(200).collect(),
+                        pid,
+                        slide: v.get("slide").and_then(Value::as_u64).unwrap_or(1).clamp(1, 100_000) as u32,
+                        presenter: v.get("presenter").and_then(Value::as_str).unwrap_or("").trim().chars().take(100).collect(),
+                        planned: v.get("planned").and_then(Value::as_f64).filter(|f| f.is_finite()).unwrap_or(0.0).clamp(0.0, 86_400.0) as u32,
+                    }
+                })
+                .collect();
+            let rd = &mut self.state.rundown;
+            if rd.current.as_ref().is_some_and(|c| !items.iter().any(|i| &i.id == c)) {
+                rd.current = None;
+                rd.held_at = None;
+            }
+            rd.actuals.retain(|k, _| items.iter().any(|i| &i.id == k));
+            rd.items = items;
+            changed = true;
+        }
+        changed
+    }
+
+    /// ไปช่วงที่ระบุ (ไม่ระบุ = ช่วงถัดไป) แล้วเปิดสื่อของช่วงนั้นขึ้นจอ
+    fn rundown_go(&mut self, id: Option<&str>, now: i64) -> bool {
+        let rd = &self.state.rundown;
+        let idx = match id {
+            Some(id) => rd.items.iter().position(|i| i.id == id),
+            None => match &rd.current {
+                Some(c) => rd.items.iter().position(|i| &i.id == c).map(|i| i + 1).filter(|i| *i < rd.items.len()),
+                None => (!rd.items.is_empty()).then_some(0),
+            },
+        };
+        let Some(idx) = idx else { return false };
+        let item = rd.items[idx].clone();
+        let rd = &mut self.state.rundown;
+        if let Some(prev) = rd.current.clone() {
+            let end = rd.held_at.unwrap_or(now);
+            rd.actuals.insert(prev, (end - rd.item_started).max(0));
+        }
+        rd.current = Some(item.id.clone());
+        rd.item_started = now;
+        rd.held_at = None;
+        rd.show_started.get_or_insert(now);
+        if let Some(r) = item.pid.as_deref().and_then(|pid| self.clamp_ref(pid, item.slide as i64)) {
+            // เปิดคลิป/ Playlist ช่วงใหม่ให้เริ่มต้นใหม่เสมอ
+            if self.state.program.as_ref() == Some(&r) {
+                self.state.media = None;
+            }
+            self.state.preview = self.next_of(&r);
+            self.state.program = Some(r);
+        }
+        true
     }
 
     fn playlist_update(&mut self, pid: &str, msg: &Value) -> bool {
@@ -757,6 +879,33 @@ impl Studio {
                     self.state.settings.next_plays_video = v;
                 }
             }
+            "rundownUpdate" => {
+                if !self.rundown_update(msg) {
+                    return CmdOutcome::Nothing;
+                }
+            }
+            "rundownGo" => {
+                if !self.rundown_go(msg.get("id").and_then(Value::as_str), now) {
+                    return CmdOutcome::Nothing;
+                }
+            }
+            "rundownHold" => {
+                let rd = &mut self.state.rundown;
+                if rd.current.is_none() {
+                    return CmdOutcome::Nothing;
+                }
+                match rd.held_at.take() {
+                    Some(h) => rd.item_started += now - h, // พักไปนานเท่าไร ไม่นับเป็นเวลาของช่วงนี้
+                    None => rd.held_at = Some(now),
+                }
+            }
+            "rundownReset" => {
+                let rd = &mut self.state.rundown;
+                rd.current = None;
+                rd.held_at = None;
+                rd.show_started = None;
+                rd.actuals.clear();
+            }
             "playlistUpdate" => {
                 if !self.playlist_update(pid, msg) {
                     return CmdOutcome::Nothing;
@@ -910,6 +1059,38 @@ mod tests {
         s.library.insert("pl".into(), pl);
         s.handle_command(&json!({"action":"playlistUpdate","pid":"pl","items":[{"pid":"c1"},{"pid":"c2"},{"pid":"c3"},{"pid":"pl"},{"pid":"nope"}],"endMode":end_mode,"afterEnd":"return"}), 0);
         s
+    }
+
+    #[test]
+    fn rundown_go_hold_and_actuals() {
+        let mut s = studio_with(5);
+        s.handle_command(&json!({"action":"rundownUpdate","title":"งาน","startTime":"13:00","items":[
+            {"id":"a","title":"เปิดงาน","planned":60},
+            {"id":"b","title":"สไลด์","pid":"p1","slide":3,"presenter":"คุณธนา","planned":600},
+            {"id":"a","title":"ซ้ำ id","pid":"nope","planned":30}
+        ]}), 0);
+        let rd = &s.state.rundown;
+        assert_eq!(rd.items.len(), 3);
+        assert_ne!(rd.items[2].id, "a", "id ซ้ำได้ id ใหม่");
+        assert_eq!(rd.items[2].pid, None, "สื่อที่ไม่มีในคลังถูกตัดออก");
+        assert!(matches!(s.handle_command(&json!({"action":"rundownUpdate","startTime":"25:99"}), 0), CmdOutcome::Nothing));
+
+        s.handle_command(&json!({"action":"rundownGo"}), 1_000);
+        assert_eq!(s.state.rundown.current.as_deref(), Some("a"));
+        assert_eq!(s.state.rundown.show_started, Some(1_000));
+        // พัก 5 วินาทีไม่นับ
+        s.handle_command(&json!({"action":"rundownHold"}), 11_000);
+        s.handle_command(&json!({"action":"rundownHold"}), 16_000);
+        s.handle_command(&json!({"action":"rundownGo"}), 21_000);
+        assert_eq!(s.state.rundown.actuals["a"], 15_000);
+        assert_eq!(s.state.rundown.current.as_deref(), Some("b"));
+        assert_eq!(s.state.program, Some(SlideRef { pid: "p1".into(), slide: 3 }), "เปิดสื่อของช่วงให้เอง");
+        s.handle_command(&json!({"action":"rundownGo","id":"a"}), 30_000);
+        assert_eq!(s.state.rundown.current.as_deref(), Some("a"));
+        assert!(s.forget("p1"));
+        assert_eq!(s.state.rundown.items[1].pid, None);
+        s.handle_command(&json!({"action":"rundownReset"}), 0);
+        assert!(s.state.rundown.current.is_none() && s.state.rundown.actuals.is_empty());
     }
 
     #[test]

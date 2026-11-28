@@ -10,6 +10,8 @@ window.PSMedia = (() => {
   const samples = [];
   let offset = 0;
   const serverNow = () => Date.now() + offset;
+  /** ความคลาดเคลื่อนโดยประมาณของนาฬิกา (ครึ่งหนึ่งของเวลาไป-กลับที่เร็วที่สุด) เป็น ms */
+  const syncError = () => (samples.length ? Math.round(Math.min(...samples.map((s) => s.rtt)) / 2) : null);
 
   function onTime(msg) {
     const t1 = Date.now();
@@ -236,5 +238,5 @@ window.PSMedia = (() => {
     else el.src = 'about:blank';
   }
 
-  return { base, resolve, itemDuration, isLive, rev, buildLive, stopLive, serverNow, onTime, startClockSync, videosOn, buildVideos, playStateFor, position, sync, unlockAudio, stop, fitBox, fmt };
+  return { base, syncError, resolve, itemDuration, isLive, rev, buildLive, stopLive, serverNow, onTime, startClockSync, videosOn, buildVideos, playStateFor, position, sync, unlockAudio, stop, fitBox, fmt };
 })();

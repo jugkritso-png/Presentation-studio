@@ -259,6 +259,13 @@ fn load_state(cfg: &Config, studio: &mut Studio) {
             studio.state.program = saved.program;
             studio.state.preview = saved.preview;
             studio.state.settings = saved.settings;
+            studio.state.rundown = saved.rundown;
+            let lib = &studio.library;
+            for it in studio.state.rundown.items.iter_mut() {
+                if it.pid.as_ref().is_some_and(|p| !lib.contains_key(p)) {
+                    it.pid = None;
+                }
+            }
             // วิดีโอที่ค้างจากครั้งก่อนเริ่มใหม่แบบหยุดรอ (ไม่เล่นต่อเองหลังรีสตาร์ท)
             studio.state.media = saved.media.map(|mut m| {
                 for st in m.videos.values_mut() {
@@ -299,6 +306,7 @@ const ASSETS: &[(&str, &str, &str)] = &[
     ("control.css", "text/css; charset=utf-8", include_str!("../public/control.css")),
     ("output.js", "text/javascript; charset=utf-8", include_str!("../public/output.js")),
     ("media.js", "text/javascript; charset=utf-8", include_str!("../public/media.js")),
+    ("rundown.js", "text/javascript; charset=utf-8", include_str!("../public/rundown.js")),
 ];
 
 fn html(body: &'static str) -> Response {

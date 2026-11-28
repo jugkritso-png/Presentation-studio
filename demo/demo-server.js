@@ -28,10 +28,21 @@ const state = {
   program: null, preview: null,
   outputs: { led: outputFor('led'), stream: outputFor('stream') },
   media: null, settings: { nextPlaysVideo: true }, playlist: null,
+  rundown: { title: '', startTime: '', items: [], current: null, itemStarted: 0, showStarted: null, heldAt: null, actuals: {} },
 };
 const ready = (async () => {
   const items = await (await fetch('demo-data/library.json')).json();
   library = new Map(items.map((p) => [p.id, p]));
+  // ตัวอย่างลำดับรายการ จากไฟล์ในคลังเดโม
+  const deck = items.find((p) => p.kind !== 'video' && !p.playlist && p.pages > 1);
+  const pl = items.find((p) => p.playlist);
+  const seg = (title, pid, presenter, planned) => ({ title, pid, slide: 1, presenter, planned });
+  rundownUpdate({ title: 'งานเปิดตัวสินค้า', startTime: '', items: [
+    seg('เปิดงาน · พิธีกร', null, 'พิธีกร', 120),
+    seg(deck ? deck.name : 'นำเสนอ', deck ? deck.id : null, 'วิทยากร', 600),
+    seg(pl ? pl.name : 'วิดีโอ', pl ? pl.id : null, '', 180),
+    seg('ถาม-ตอบ', null, 'วิทยากร', 300),
+  ] });
 })();
 
 const sameRef = (a, b) => !!(a && b && a.pid === b.pid && a.slide === b.slide);
@@ -205,6 +216,60 @@ function playlistUpdate(pid, msg) {
   return true;
 }
 
+// ลำดับรายการ (ตรงกับ Studio::rundown_update / rundown_go)
+const str = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+function rundownUpdate(msg) {
+  const rd = state.rundown;
+  let changed = false;
+  if (typeof msg.title === 'string') { rd.title = str(msg.title, 200); changed = true; }
+  if (typeof msg.startTime === 'string') {
+    const t = msg.startTime.trim();
+    const m = t.match(/^(\d\d):(\d\d)$/);
+    if (t && !(m && +m[1] < 24 && +m[2] < 60)) return false;
+    rd.startTime = t; changed = true;
+  }
+  if (Array.isArray(msg.items)) {
+    const seen = new Set();
+    const items = msg.items.slice(0, 300).map((v) => {
+      v = v || {};
+      let id = str(v.id, 32);
+      if (!id || !/^[\w-]+$/.test(id) || seen.has(id)) id = 'r' + hex(4);
+      seen.add(id);
+      const n = Number(v.planned);
+      return {
+        id, title: str(v.title, 200),
+        pid: typeof v.pid === 'string' && library.has(v.pid) ? v.pid : null,
+        slide: Math.min(100000, Math.max(1, Math.floor(Number(v.slide)) || 1)),
+        presenter: str(v.presenter, 100),
+        planned: Number.isFinite(n) ? Math.floor(Math.min(86400, Math.max(0, n))) : 0,
+      };
+    });
+    if (rd.current && !items.some((i) => i.id === rd.current)) { rd.current = null; rd.heldAt = null; }
+    for (const k of Object.keys(rd.actuals)) if (!items.some((i) => i.id === k)) delete rd.actuals[k];
+    rd.items = items; changed = true;
+  }
+  return changed;
+}
+function rundownGo(id, t) {
+  const rd = state.rundown;
+  let idx;
+  if (typeof id === 'string') idx = rd.items.findIndex((i) => i.id === id);
+  else if (rd.current) { idx = rd.items.findIndex((i) => i.id === rd.current); idx = idx >= 0 && idx + 1 < rd.items.length ? idx + 1 : -1; }
+  else idx = rd.items.length ? 0 : -1;
+  if (idx < 0) return false;
+  const item = rd.items[idx];
+  if (rd.current) rd.actuals[rd.current] = Math.max(0, (rd.heldAt ?? t) - rd.itemStarted);
+  rd.current = item.id; rd.itemStarted = t; rd.heldAt = null;
+  if (rd.showStarted == null) rd.showStarted = t;
+  const r = item.pid && clampRef(item.pid, item.slide);
+  if (r) {
+    if (sameRef(state.program, r)) state.media = null;
+    state.preview = nextOf(r);
+    state.program = r;
+  }
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // คำสั่งจากหน้าควบคุม (ตรงกับ Studio::handle_command)
 // ---------------------------------------------------------------------------
@@ -310,6 +375,15 @@ function handleInner(msg, t) {
       for (const k of ['autoplay', 'loop', 'muted']) if (typeof msg[k] === 'boolean') v[k] = msg[k];
       return 'library';
     }
+    case 'rundownUpdate': return rundownUpdate(msg) ? 'state' : null;
+    case 'rundownGo': return rundownGo(msg.id, t) ? 'state' : null;
+    case 'rundownHold': {
+      const rd = state.rundown;
+      if (!rd.current) return null;
+      if (rd.heldAt != null) { rd.itemStarted += t - rd.heldAt; rd.heldAt = null; } else rd.heldAt = t;
+      return 'state';
+    }
+    case 'rundownReset': Object.assign(state.rundown, { current: null, heldAt: null, showStarted: null, actuals: {} }); return 'state';
     case 'playlistUpdate': return playlistUpdate(pid, msg) ? 'both' : null;
     default: return null;
   }
@@ -403,6 +477,7 @@ function api(method, path, body) {
       if (p.playlist.items.length !== before && state.program && state.program.pid === p.id && !resolve(state.program)) state.program = null;
     }
     for (const k of ['program', 'preview']) if (state[k] && state[k].pid === id) state[k] = null;
+    for (const it of state.rundown.items) if (it.pid === id) it.pid = null;
     if (state.media && state.media.pid === id) state.media = null;
     for (const o of Object.values(state.outputs)) if (o.frozen && o.frozen.pid === id) o.frozen = null;
     syncMedia(t);

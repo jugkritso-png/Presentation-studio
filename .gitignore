@@ -4,3 +4,7 @@ data/
 .DS_Store
 demo/samples/
 site/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties

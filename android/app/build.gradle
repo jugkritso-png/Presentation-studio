@@ -1,0 +1,29 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "studio.presentation.app"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "studio.presentation.app"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "2.0.0"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // เซ็นด้วยคีย์ debug เพื่อให้ติดตั้งได้ทันที (sideload) — ถ้าจะลง Play Store ให้เปลี่ยนเป็นคีย์ของตัวเอง
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
