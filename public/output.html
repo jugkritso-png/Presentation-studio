@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Output</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; cursor: none; }
+  #root { position: absolute; inset: 0; background: #000; }
+  #canvas { position: absolute; overflow: hidden; }
+  #area { position: absolute; }
+  .layer { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; object-fit: contain; display: block; }
+  .layer.on { opacity: 1; }
+  #black { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+  #black.on { opacity: 1; }
+  #test { position: absolute; inset: 0; display: none; }
+  #test.on { display: block; }
+  #ident { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column;
+    background: rgba(0,0,0,.75); color: #fff; font: 700 6vmin/1.2 system-ui, sans-serif; text-align: center; z-index: 10; }
+  #ident.on { display: flex; }
+  #ident small { font-size: 3vmin; font-weight: 400; opacity: .8; }
+  #status { position: fixed; left: 8px; bottom: 8px; color: #f55; font: 12px system-ui, sans-serif; display: none; z-index: 11; }
+  #status.on { display: block; }
+  #hint { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.7); color: #fff;
+    font: 14px system-ui, sans-serif; padding: 8px 14px; border-radius: 6px; z-index: 12; transition: opacity .5s; cursor: default; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div id="canvas">
+    <div id="area">
+      <img class="layer" id="a" alt="">
+      <img class="layer" id="b" alt="">
+    </div>
+    <canvas id="test"></canvas>
+    <div id="black"></div>
+  </div>
+</div>
+<div id="ident"></div>
+<div id="status">● ขาดการเชื่อมต่อกับเซิร์ฟเวอร์…</div>
+<div id="hint">ดับเบิลคลิก หรือกด F เพื่อเต็มจอ</div>
+<script src="/static/output.js"></script>
+</body>
+</html>
