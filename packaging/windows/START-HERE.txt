@@ -1,0 +1,20 @@
+Presentation Studio สำหรับ Windows
+=================================
+
+1) ติดตั้งเครื่องมือแปลงไฟล์ (ทำครั้งเดียว)
+   ดับเบิลคลิก install-tools.bat  (ใช้ winget ที่มากับ Windows 10/11)
+   - LibreOffice  : แปลง PPT/PPTX
+   - Poppler      : แปลง PDF เป็นภาพ
+   - FFmpeg       : วิดีโอ
+   ถ้าติดตั้งเองแบบ portable ให้แตกไฟล์ไว้ในโฟลเดอร์ tools\ ข้างโปรแกรม โปรแกรมจะหาเจอเอง
+
+2) ดับเบิลคลิก presentation-studio.exe
+   - เบราว์เซอร์จะเปิดหน้าควบคุมให้อัตโนมัติ (http://localhost:3000)
+   - ถ้า Windows ถามเรื่อง Firewall ให้กด Allow เพื่อให้จออื่นในวง LAN เปิดได้
+   - ถ้า SmartScreen เตือน ให้กด More info → Run anyway (โปรแกรมยังไม่ได้เซ็นชื่อ)
+
+3) เปิดจอ LED / Live Stream
+   คัดลอกลิงก์จากการ์ด Output ในหน้าควบคุม ไปเปิดบนเครื่องที่ต่อจอ หรือใส่ใน OBS (Browser Source)
+
+ไฟล์ที่อัปโหลดเก็บในโฟลเดอร์ data\ ข้างโปรแกรม · ปิดโปรแกรม: ปิดหน้าต่างดำ หรือกด Ctrl+C
+คู่มือเต็ม: README.md

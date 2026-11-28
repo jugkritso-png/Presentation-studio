@@ -1,0 +1,73 @@
+# ทดสอบ + build โปรแกรมพร้อมใช้ทุกระบบปฏิบัติการ
+# - ทุก push: ไฟล์ zip อยู่ในหน้า Actions → run นั้น → Artifacts
+# - push tag v* (เช่น v2.0.0): สร้าง GitHub Release พร้อมไฟล์ให้ดาวน์โหลด
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc, exe: presentation-studio.exe }
+          - { name: macos-apple-silicon, os: macos-latest, target: aarch64-apple-darwin, exe: presentation-studio }
+          - { name: macos-intel, os: macos-latest, target: x86_64-apple-darwin, exe: presentation-studio }
+          - { name: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, exe: presentation-studio }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, exe: presentation-studio }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG="presentation-studio-${{ matrix.name }}"
+          mkdir -p "$PKG/tools"
+          cp "target/${{ matrix.target }}/release/${{ matrix.exe }}" "$PKG/"
+          cp README.md LICENSE "$PKG/"
+          cp "packaging/${{ startsWith(matrix.name, 'windows') && 'windows' || startsWith(matrix.name, 'macos') && 'macos' || 'linux' }}/"* "$PKG/"
+          echo "แตกไฟล์ poppler / ffmpeg / LibreOffice แบบ portable ไว้ในโฟลเดอร์นี้ได้ โปรแกรมจะหาเจอเอง" > "$PKG/tools/README.txt"
+          if [ "${{ runner.os }}" = "Windows" ]; then 7z a -tzip "$PKG.zip" "$PKG" >/dev/null; else zip -qr "$PKG.zip" "$PKG"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: presentation-studio-${{ matrix.name }}
+          path: presentation-studio-${{ matrix.name }}.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: "*.zip"
+          generate_release_notes: true

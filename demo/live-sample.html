@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ผลโหวตสด (ตัวอย่าง)</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #0e1014; color: #e6e8ec; font-family: "Noto Sans Thai", system-ui, sans-serif; }
+  main { height: 100%; box-sizing: border-box; padding: 6vh 7vw; display: flex; flex-direction: column; gap: 4vh; }
+  h1 { margin: 0; font-size: 6vh; }
+  .live { display: inline-block; margin-left: 2vh; padding: .2em .6em; border-radius: .3em; background: #e5383b; color: #fff; font-size: 2.4vh; vertical-align: middle; }
+  .row { display: grid; grid-template-columns: 22vw 1fr 10vw; align-items: center; gap: 2vw; font-size: 3.6vh; }
+  .track { height: 5vh; border-radius: 1vh; background: #1f232c; overflow: hidden; }
+  .fill { height: 100%; background: #3d8bfd; transition: width .8s ease; }
+  .pct { text-align: right; font-variant-numeric: tabular-nums; }
+  footer { margin-top: auto; color: #8b92a1; font-size: 2.2vh; }
+</style>
+</head>
+<body>
+<main>
+  <h1>ผลโหวตสด<span class="live">LIVE</span></h1>
+  <div id="rows"></div>
+  <footer>หน้าเว็บตัวอย่างสำหรับโหมด "แสดงสด" · ตัวเลขสุ่มเปลี่ยนทุก 2 วินาที</footer>
+</main>
+<script>
+  const names = ['สีแดง', 'สีน้ำเงิน', 'สีเขียว', 'สีเหลือง'];
+  const votes = names.map(() => 50 + Math.random() * 50);
+  const rows = document.getElementById('rows');
+  const els = names.map((n) => {
+    const r = document.createElement('div'); r.className = 'row';
+    r.innerHTML = '<span></span><div class="track"><div class="fill"></div></div><span class="pct"></span>';
+    r.firstChild.textContent = n; rows.append(r); return r;
+  });
+  function draw() {
+    const total = votes.reduce((a, b) => a + b, 0);
+    els.forEach((r, i) => { const p = votes[i] / total * 100; r.querySelector('.fill').style.width = p * 2 + '%'; r.querySelector('.pct').textContent = p.toFixed(1) + '%'; });
+  }
+  draw();
+  setInterval(() => { votes[Math.floor(Math.random() * votes.length)] += Math.random() * 12; draw(); }, 2000);
+</script>
+</body>
+</html>

@@ -16,8 +16,8 @@
   function safeSet(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } }
 
   // ---------- Helpers ----------
-  const slideUrl = (p, n) => (PSMedia.isLive(p) ? '' : `/media/${p.id}/slide-${n}${p.slideExt || '.png'}${PSMedia.rev(p)}`);
-  const thumbUrl = (p, n) => (PSMedia.isLive(p) ? '' : `/media/${p.id}/thumb-${n}${p.thumbExt || '.jpg'}${PSMedia.rev(p)}`);
+  const slideUrl = (p, n) => (PSMedia.isLive(p) ? '' : `${PSMedia.base}/media/${p.id}/slide-${n}${p.slideExt || '.png'}${PSMedia.rev(p)}`);
+  const thumbUrl = (p, n) => (PSMedia.isLive(p) ? '' : `${PSMedia.base}/media/${p.id}/thumb-${n}${p.thumbExt || '.jpg'}${PSMedia.rev(p)}`);
   const liveLabel = (p) => `● แสดงสด · ${p.link.source}`;
   const refLabel = (ref) => {
     const p = ref && library.get(ref.pid);
@@ -552,6 +552,7 @@
 
   function outputUrl(name) {
     const base = publicUrl || `${location.protocol}//${serverHost}`;
+    if (window.PS_DEMO) return `${location.origin}${PSMedia.base}/output.html?out=${encodeURIComponent(name)}`;
     return `${base}/output/${encodeURIComponent(name)}${outputToken ? `?t=${encodeURIComponent(outputToken)}` : ''}`;
   }
 
@@ -657,6 +658,7 @@
   }
 
   function uploadFiles(files) {
+    if (window.PS_DEMO) { toast('เว็บเดโมใช้ไฟล์ตัวอย่างเท่านั้น — ติดตั้งโปรแกรมเพื่ออัปโหลดไฟล์ของคุณ'); return; }
     files = [...files];
     if (!files.length) return;
     const row = el('div', { class: 'upload-row' }, `กำลังอัปโหลด ${files.length} ไฟล์…`);

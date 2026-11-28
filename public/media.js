@@ -42,6 +42,8 @@ window.PSMedia = (() => {
     return p.status === 'ready' ? { p, slide: ref.slide } : null;
   }
 
+  // โฟลเดอร์ฐานของเว็บ ('' บนเซิร์ฟเวอร์จริง, '/ชื่อrepo' บนเว็บเดโม GitHub Pages)
+  const base = window.PS_BASE || '';
   const isLive = (p) => !!(p && p.link && p.link.mode === 'live');
   const rev = (p) => (p && p.rev ? `?v=${p.rev}` : '');
 
@@ -58,7 +60,7 @@ window.PSMedia = (() => {
     return videosOn(p, slide).map((v) => {
       const el = document.createElement('video');
       el.className = 'ps-video';
-      el.src = `/media/${p.id}/${v.file}${rev(p)}`;
+      el.src = `${base}/media/${p.id}/${v.file}${rev(p)}`;
       el.preload = 'auto';
       el.playsInline = true;
       el.muted = true;
@@ -234,5 +236,5 @@ window.PSMedia = (() => {
     else el.src = 'about:blank';
   }
 
-  return { resolve, itemDuration, isLive, rev, buildLive, stopLive, serverNow, onTime, startClockSync, videosOn, buildVideos, playStateFor, position, sync, unlockAudio, stop, fitBox, fmt };
+  return { base, resolve, itemDuration, isLive, rev, buildLive, stopLive, serverNow, onTime, startClockSync, videosOn, buildVideos, playStateFor, position, sync, unlockAudio, stop, fitBox, fmt };
 })();

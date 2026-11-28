@@ -357,11 +357,48 @@ async fn png_size(path: &Path) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
+/// โฟลเดอร์ข้างไฟล์โปรแกรมที่ค้นหาเครื่องมือได้ (แตกไฟล์ poppler / ffmpeg ไว้ข้างโปรแกรมก็ใช้ได้เลย)
+fn local_tool_dirs() -> Vec<PathBuf> {
+    let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) else { return vec![] };
+    let mut dirs = vec![exe_dir.join("bin"), exe_dir.join("tools"), exe_dir.clone()];
+    // tools/<ชื่ออะไรก็ได้>/bin และ tools/<ชื่อ>/Library/bin (โครงสร้างของ poppler สำหรับ Windows)
+    for base in [exe_dir.join("tools"), exe_dir.clone()] {
+        if let Ok(rd) = std::fs::read_dir(&base) {
+            for e in rd.flatten().filter(|e| e.path().is_dir()) {
+                let p = e.path();
+                dirs.push(p.join("bin"));
+                dirs.push(p.join("Library").join("bin"));
+                dirs.push(p.join("program")); // LibreOffice portable
+            }
+        }
+    }
+    // เครื่องมือที่ติดตั้งด้วย winget (แบบ portable) อยู่ใน %LOCALAPPDATA%\Microsoft\WinGet\Packages\<แพ็กเกจ>\…\bin
+    if cfg!(windows) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let pkgs = PathBuf::from(local).join("Microsoft").join("WinGet").join("Packages");
+            if let Ok(rd) = std::fs::read_dir(&pkgs) {
+                for pkg in rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+                    dirs.push(pkg.join("bin"));
+                    if let Ok(inner) = std::fs::read_dir(&pkg) {
+                        for d in inner.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+                            dirs.push(d.join("bin"));
+                            dirs.push(d.join("Library").join("bin"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    dirs
+}
+
 fn find_binary(names: &[&str], extra: &[&str]) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ""] } else { &[""] };
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    dirs.extend(local_tool_dirs());
     for name in names {
-        for dir in std::env::split_paths(&path) {
+        for dir in &dirs {
             for ext in exts {
                 let p = dir.join(format!("{name}{ext}"));
                 if p.is_file() {
@@ -370,5 +407,23 @@ fn find_binary(names: &[&str], extra: &[&str]) -> Option<PathBuf> {
             }
         }
     }
-    extra.iter().map(PathBuf::from).find(|p| p.is_file())
+    let mut extra: Vec<PathBuf> = extra.iter().map(PathBuf::from).collect();
+    if cfg!(windows) {
+        // ที่ติดตั้งปกติของเครื่องมือบน Windows (winget / installer)
+        for base in ["C:\\Program Files", "C:\\Program Files (x86)"] {
+            for name in names {
+                extra.push(PathBuf::from(format!("{base}\\LibreOffice\\program\\{name}.exe")));
+                extra.push(PathBuf::from(format!("{base}\\ffmpeg\\bin\\{name}.exe")));
+                extra.push(PathBuf::from(format!("{base}\\poppler\\Library\\bin\\{name}.exe")));
+            }
+        }
+    }
+    if cfg!(target_os = "macos") {
+        for name in names {
+            for base in ["/opt/homebrew/bin", "/usr/local/bin"] {
+                extra.push(PathBuf::from(format!("{base}/{name}")));
+            }
+        }
+    }
+    extra.into_iter().find(|p| p.is_file())
 }

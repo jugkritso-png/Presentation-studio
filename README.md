@@ -29,40 +29,70 @@
 - สถานะถูกบันทึกไว้ เปิดเซิร์ฟเวอร์ใหม่แล้วกลับมาที่สไลด์เดิม
 - เพิ่ม Output ได้ไม่จำกัด แค่เปิด `/output/<ชื่อ>` เช่น `/output/confidence` สำหรับจอมอนิเตอร์ผู้พูด
 
+## ลองใช้ทันที (เว็บเดโม)
+
+**https://jugkritso-png.github.io/Presentation-studio/**
+
+เปิดหน้าควบคุมในเบราว์เซอร์ได้เลย ไม่ต้องติดตั้ง → กด **เปิด ↗** ที่การ์ด Output เพื่อเปิดจอ LED / Live Stream ในแท็บใหม่ แล้วสั่งงานจากหน้าควบคุม
+เดโมจำลองเซิร์ฟเวอร์ไว้ในเบราว์เซอร์และใช้ไฟล์ตัวอย่าง (PPTX ที่มีวิดีโอ, Playlist 3 คลิป, หน้าเว็บสด) อัปโหลดไฟล์ของตัวเองต้องติดตั้งโปรแกรม
+ใช้ Chrome / Edge / Firefox / Safari 16+ บนคอมพิวเตอร์
+
 ## ติดตั้ง
 
-เซิร์ฟเวอร์เขียนด้วย **Rust** ได้โปรแกรมไฟล์เดียว (~2 MB) ที่ฝังหน้าเว็บไว้ในตัว ใช้หน่วยความจำประมาณ 5 MB ไม่ต้องลง Node.js
+ตัวโปรแกรมเป็นไฟล์เดียว (~3 MB, ใช้หน่วยความจำประมาณ 5 MB) ฝังหน้าเว็บไว้ในตัว เปิดแล้วเบราว์เซอร์จะเปิดหน้าควบคุมให้เอง
+เลือกวิธีที่สะดวก:
 
-ต้องมีในเครื่องเซิร์ฟเวอร์
+### ก. ดาวน์โหลดโปรแกรมพร้อมใช้ (Windows / macOS / Linux)
 
-| โปรแกรม | ใช้ทำอะไร | ติดตั้ง |
+ดาวน์โหลดจากหน้า **[Releases](https://github.com/jugkritso-png/Presentation-studio/releases)** (หรือ **Actions → Build → Artifacts** สำหรับเวอร์ชันล่าสุด)
+
+| ระบบ | ไฟล์ | เริ่มใช้ |
 |---|---|---|
-| LibreOffice | แปลง PPT/PPTX → PDF | Ubuntu: `sudo apt install libreoffice-impress` · macOS: `brew install --cask libreoffice` · Windows: ติดตั้งจาก libreoffice.org |
-| FFmpeg (ไม่บังคับ) | วิดีโอ: แปลง WMV/AVI/MOV/MKV เป็น MP4, ภาพปกของไฟล์วิดีโอเดี่ยว | Ubuntu: `sudo apt install ffmpeg` · macOS: `brew install ffmpeg` · Windows: ffmpeg.org แล้วเพิ่มใน PATH |
-| yt-dlp (ไม่บังคับ) | ดึงคลิป/Playlist จาก YouTube, Vimeo มาเก็บ (ใช้เฉพาะคลิปที่มีสิทธิ์ใช้) ถ้าไม่มีจะแสดงสดผ่านเพลเยอร์แทน | https://github.com/yt-dlp/yt-dlp |
-| Poppler (`pdftoppm`) | แปลง PDF → ภาพ | Ubuntu: `sudo apt install poppler-utils` · macOS: `brew install poppler` · Windows: poppler for Windows แล้วเพิ่มโฟลเดอร์ `bin` ใน PATH |
+| Windows 10/11 | `presentation-studio-windows-x64.zip` | แตกไฟล์ → ดับเบิลคลิก `install-tools.bat` (ครั้งแรก) → ดับเบิลคลิก `presentation-studio.exe` |
+| macOS (M1–M4) | `presentation-studio-macos-apple-silicon.zip` | `brew install --cask libreoffice && brew install poppler ffmpeg` → คลิกขวา `start.command` → Open |
+| macOS (Intel) | `presentation-studio-macos-intel.zip` | เหมือนด้านบน |
+| Linux x64 / ARM64 | `presentation-studio-linux-x64.zip` / `-linux-arm64.zip` | `sudo apt install libreoffice-impress poppler-utils ffmpeg fonts-thai-tlwg` → `./start.sh` |
 
-> แนะนำให้ติดตั้งฟอนต์ที่ใช้ในสไลด์ (เช่น TH Sarabun, Noto Sans Thai) บนเครื่องเซิร์ฟเวอร์ด้วย เพื่อให้ PPT แสดงผลตรงกับต้นฉบับ
-> หรือส่งออกเป็น PDF จาก PowerPoint ก่อนอัปโหลด เพื่อความแม่นยำ 100%
+ในไฟล์ zip มี `START-HERE.txt` อธิบายทีละขั้นเป็นภาษาไทย
 
-### Build (ต้องมี Rust 1.80+ จาก https://rustup.rs เฉพาะเครื่องที่ build)
+### ข. Docker (ทุกระบบ มีเครื่องมือแปลงไฟล์และฟอนต์ไทยครบในตัว)
+
+```bash
+docker run -d -p 3000:3000 -v ps-data:/data --name presentation-studio ghcr.io/jugkritso-png/presentation-studio:latest
+```
+
+แล้วเปิด http://localhost:3000 · หรือใช้ `docker compose up -d` กับไฟล์ `docker-compose.yml` ในโปรเจกต์
+
+### ค. Build เอง (ต้องมี Rust จาก https://rustup.rs)
 
 ```bash
 cargo build --release
 ./target/release/presentation-studio        # Windows: target\release\presentation-studio.exe
 ```
 
-นำไฟล์ `target/release/presentation-studio` ไปวางเครื่องไหนก็ได้ที่ระบบปฏิบัติการเดียวกัน แล้วรันได้เลย (โฟลเดอร์ `data/` จะถูกสร้างข้างที่รัน)
+### เครื่องมือแปลงไฟล์ที่โปรแกรมใช้ (วิธี ก และ ค ต้องติดตั้งเอง)
 
-ทดสอบ: `cargo test`
+| โปรแกรม | ใช้ทำอะไร | Windows | macOS | Ubuntu/Debian |
+|---|---|---|---|---|
+| LibreOffice | แปลง PPT/PPTX → PDF | `winget install TheDocumentFoundation.LibreOffice` | `brew install --cask libreoffice` | `apt install libreoffice-impress` |
+| Poppler (`pdftoppm`) | แปลง PDF → ภาพ | `winget install oschwartz10612.Poppler` | `brew install poppler` | `apt install poppler-utils` |
+| FFmpeg (แนะนำ) | วิดีโอ: แปลง WMV/AVI/MOV/MKV, ภาพปก, ความยาวคลิปสำหรับ Playlist | `winget install Gyan.FFmpeg` | `brew install ffmpeg` | `apt install ffmpeg` |
+| yt-dlp (ไม่บังคับ) | ดึงคลิปจาก YouTube / Vimeo มาเก็บ (เฉพาะคลิปที่มีสิทธิ์ใช้) | `winget install yt-dlp.yt-dlp` | `brew install yt-dlp` | `pipx install yt-dlp` |
 
-เซิร์ฟเวอร์จะแสดงลิงก์ทั้งหมด เช่น
+โปรแกรมค้นหาเครื่องมือเองจาก PATH, ที่ติดตั้งปกติ, winget และโฟลเดอร์ `tools/` ข้างโปรแกรม (แตกไฟล์แบบ portable ไว้ตรงนั้นได้เลย) ถ้ายังหาไม่เจอ กำหนดเองได้ด้วย `SOFFICE_PATH`, `PDFTOPPM_PATH`, `FFMPEG_PATH`, `FFPROBE_PATH`, `YTDLP_PATH`
+
+> แนะนำให้ติดตั้งฟอนต์ที่ใช้ในสไลด์ (เช่น TH Sarabun, Noto Sans Thai) บนเครื่องเซิร์ฟเวอร์ด้วย เพื่อให้ PPT แสดงผลตรงกับต้นฉบับ
+> หรือส่งออกเป็น PDF จาก PowerPoint ก่อนอัปโหลด เพื่อความแม่นยำ 100%
+
+เปิดโปรแกรมแล้วจะแสดงลิงก์ทั้งหมด เช่น
 
 ```
   หน้าควบคุม     http://192.168.1.50:3000/
   จอ LED         http://192.168.1.50:3000/output/led
   Live Stream    http://192.168.1.50:3000/output/stream
 ```
+
+ไฟล์ที่อัปโหลดเก็บในโฟลเดอร์ `data/` ข้างโปรแกรม · ไม่ต้องการให้เปิดเบราว์เซอร์เอง: ตั้ง `NO_BROWSER=1` · ทดสอบโค้ด: `cargo test`
 
 ## วิธีใช้งานในสตูดิโอ
 
@@ -193,7 +223,7 @@ cloudflared tunnel run --url http://localhost:3000 studio
 |---|---|---|
 | `PORT` | `3000` | พอร์ต HTTP |
 | `HOST` | `0.0.0.0` | IP ที่ให้บริการ (ใช้ `127.0.0.1` ถ้าให้เข้าผ่าน tunnel อย่างเดียว) |
-| `DATA_DIR` | `./data` | โฟลเดอร์เก็บไฟล์ สถานะ และ `secret.json` |
+| `DATA_DIR` | `data/` ข้างโปรแกรม | โฟลเดอร์เก็บไฟล์ สถานะ และ `secret.json` |
 | `ADMIN_PASSWORD` | _(ไม่มี)_ | รหัสผ่านหน้าควบคุม ถ้าไม่ตั้ง ใครในวง LAN ก็ควบคุมได้ (`ACCESS_KEY` แบบเดิมยังใช้ได้) |
 | `PUBLIC_URL` | _(ไม่มี)_ | ลิงก์สาธารณะ เช่น `https://studio.example.com` ใช้สร้างลิงก์จอ output |
 | `OUTPUT_TOKEN` | _(สุ่มให้)_ | โทเคนในลิงก์จอ output |
@@ -211,6 +241,9 @@ src/pptx.rs          อ่านวิดีโอใน PPTX: ไฟล์, �
 src/model.rs         สถานะ Program/Preview/Outputs และคำสั่งควบคุม (มี unit test)
 src/convert.rs       แปลงไฟล์ (LibreOffice → PDF → PNG ด้วย pdftoppm)
 public/login.html    หน้าเข้าสู่ระบบ
+demo/                เว็บเดโม (เซิร์ฟเวอร์จำลองในเบราว์เซอร์ + สคริปต์ build)
+packaging/           ไฟล์ที่ใส่ใน zip ของแต่ละระบบ (คู่มือเริ่มใช้, สคริปต์เปิดโปรแกรม)
+.github/workflows/   build ทุกระบบ, Docker image, เว็บเดโม GitHub Pages
 public/control.*     หน้าควบคุม (ฝังเข้าไฟล์โปรแกรมตอน build)
 public/media.js      ซิงก์เวลาและเล่นวิดีโอให้ตรงกันทุกจอ
 public/output.*      หน้าแสดงผล LED / Stream (ฝังเข้าไฟล์โปรแกรมตอน build)

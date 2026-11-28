@@ -1,0 +1,21 @@
+Presentation Studio สำหรับ macOS
+================================
+
+1) ติดตั้งเครื่องมือแปลงไฟล์ (ทำครั้งเดียว) ด้วย Homebrew (https://brew.sh) ใน Terminal:
+     brew install --cask libreoffice
+     brew install poppler ffmpeg
+
+2) เปิดโปรแกรม: คลิกขวาที่ start.command → Open → Open
+   (ครั้งแรก macOS จะเตือนเพราะโปรแกรมยังไม่ได้เซ็นชื่อ ต้องเปิดด้วยคลิกขวาครั้งเดียว)
+   เบราว์เซอร์จะเปิดหน้าควบคุมให้อัตโนมัติ (http://localhost:3000)
+
+   หรือใน Terminal:
+     cd ไปที่โฟลเดอร์นี้
+     xattr -dr com.apple.quarantine .
+     ./presentation-studio
+
+3) เปิดจอ LED / Live Stream
+   คัดลอกลิงก์จากการ์ด Output ในหน้าควบคุม ไปเปิดบนเครื่องที่ต่อจอ หรือใส่ใน OBS (Browser Source)
+
+ไฟล์ที่อัปโหลดเก็บในโฟลเดอร์ data ข้างโปรแกรม · ปิดโปรแกรม: กด Ctrl+C ในหน้าต่าง Terminal
+คู่มือเต็ม: README.md

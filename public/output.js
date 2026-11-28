@@ -4,11 +4,13 @@
  */
 (() => {
   'use strict';
-  const NAME = decodeURIComponent(location.pathname.split('/').filter(Boolean)[1] || 'stream');
+  const params0 = new URLSearchParams(location.search);
+  // /output/<name> บนเซิร์ฟเวอร์จริง หรือ output.html?out=<name> บนเว็บเดโม
+  const NAME = params0.get('out') || decodeURIComponent(location.pathname.split('/').filter(Boolean)[1] || 'stream');
   const params = new URLSearchParams(location.search);
   const overrides = {};
   for (const [k, v] of params) {
-    if (k === 'clean' || k === 't' || k === 'key') continue; // ไม่ใช่ค่าการแสดงผล
+    if (k === 'clean' || k === 't' || k === 'key' || k === 'out') continue; // ไม่ใช่ค่าการแสดงผล
     overrides[k] = v === 'true' ? true : v === 'false' ? false : (v !== '' && !isNaN(v) ? Number(v) : v);
   }
   document.title = `Output: ${NAME}`;
@@ -120,7 +122,7 @@
   // ---------- การแสดงสไลด์ ----------
   function srcFor(ref) {
     const r = PSMedia.resolve(library, ref);
-    return r && !PSMedia.isLive(r.p) ? `/media/${r.p.id}/slide-${r.slide}${r.p.slideExt || '.png'}${PSMedia.rev(r.p)}` : '';
+    return r && !PSMedia.isLive(r.p) ? `${PSMedia.base}/media/${r.p.id}/slide-${r.slide}${r.p.slideExt || '.png'}${PSMedia.rev(r.p)}` : '';
   }
 
   function preload(ref) {

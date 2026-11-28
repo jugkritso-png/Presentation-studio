@@ -59,10 +59,39 @@ struct Config {
     public_url: Option<String>,
 }
 
+fn default_data_dir() -> PathBuf {
+    let beside_exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("data")))
+        .filter(|d| std::fs::create_dir_all(d).is_ok());
+    // ไม่มีสิทธิ์เขียนข้างโปรแกรม (เช่น ติดตั้งใน Program Files) → ใช้โฟลเดอร์ปัจจุบัน
+    beside_exe.unwrap_or_else(|| PathBuf::from("data"))
+}
+
+/// เปิดหน้าควบคุมในเบราว์เซอร์ (ปิดได้ด้วย NO_BROWSER=1)
+fn open_browser(url: &str) {
+    if std::env::var("NO_BROWSER").is_ok_and(|v| !v.is_empty() && v != "0") || Path::new("/.dockerenv").exists() {
+        return;
+    }
+    let result = if cfg!(windows) {
+        std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(url).spawn()
+    } else if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    } else {
+        return;
+    };
+    if result.is_err() {
+        println!("  เปิดเบราว์เซอร์ไปที่ {url}");
+    }
+}
+
 impl Config {
     fn from_env() -> Self {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-        let data = PathBuf::from(env("DATA_DIR").unwrap_or_else(|| "data".into()));
+        // ค่าเริ่มต้น: โฟลเดอร์ data ข้างไฟล์โปรแกรม (ดับเบิลคลิกเปิดจากที่ไหนก็เจอข้อมูลเดิม)
+        let data = env("DATA_DIR").map(PathBuf::from).unwrap_or_else(default_data_dir);
         Self {
             port: env("PORT").and_then(|v| v.parse().ok()).unwrap_or(3000),
             host: env("HOST").unwrap_or_else(|| "0.0.0.0".into()),
@@ -1337,6 +1366,11 @@ fn lan_addresses() -> Vec<String> {
 
 #[tokio::main]
 async fn main() {
+    // คอนโซล Windows: ใช้ UTF-8 เพื่อให้ข้อความภาษาไทยแสดงถูกต้อง
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("cmd").args(["/C", "chcp", "65001"]).stdout(std::process::Stdio::null()).status();
+    }
     let cfg = Config::from_env();
     std::fs::create_dir_all(&cfg.pres_dir).expect("สร้างโฟลเดอร์ข้อมูลไม่สำเร็จ");
     std::fs::create_dir_all(&cfg.upload_dir).ok();
@@ -1470,7 +1504,10 @@ async fn main() {
     if let Some(u) = &app.cfg.public_url {
         println!("  🌐 ลิงก์สาธารณะ: {u}/");
     }
+    println!("  ข้อมูลเก็บที่: {}", app.cfg.data_dir.display());
+    println!("  กด Ctrl+C เพื่อปิดโปรแกรม");
     println!();
+    open_browser(&format!("http://localhost:{port}/"));
 
     let shutdown = async {
         let ctrl_c = tokio::signal::ctrl_c();
