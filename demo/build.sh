@@ -62,5 +62,8 @@ inject='<link rel="stylesheet" href="demo.css">\n<script src="demo.js"></script>
 sed -e 's#/static/##g' -e "s#</title>#</title>\n$inject#" "$ROOT/public/control.html" > "$OUT/index.html"
 sed -e 's#/static/##g' -e "s#</title>#</title>\n$inject#" "$ROOT/public/output.html" > "$OUT/output.html"
 sed -e 's#/static/##g' -e "s#</title>#</title>\n$inject#" "$ROOT/public/presenter.html" > "$OUT/presenter.html"
+sed -e 's#/static/##g' -e "s#</title>#</title>\n$inject#" "$ROOT/public/remote.html" > "$OUT/remote.html"
+# QR ของลิงก์รีโมตบนเว็บเดโม (สร้างด้วยโปรแกรมจริง)
+curl -fs --get --data-urlencode "text=${DEMO_URL:-https://jugkritso-png.github.io/Presentation-studio/}remote.html" "$B/api/qr" > "$OUT/demo-data/remote-qr.svg"
 touch "$OUT/.nojekyll"
 echo "✔ เว็บเดโมพร้อม: $OUT ($(du -sh "$OUT" | cut -f1))"

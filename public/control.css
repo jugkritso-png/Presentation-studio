@@ -251,6 +251,28 @@ body.dragging .drop { border-color: var(--accent-line); background: var(--accent
 .out-gfxmarks { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border-radius: var(--r-xs); background: rgba(27, 42, 74, .92); color: var(--accent-text); font: 600 11px/18px var(--sans); }
 .out-gfxmarks:empty { display: none; }
 
+/* รีโมตมือถือ */
+.pres-remote { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.pres-remote-head { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.pres-remote-head b { color: var(--text); font-size: 13px; }
+.pres-remote-head .out-clients { margin-left: auto; color: var(--pv); }
+#qrDialog { padding: 0; border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--panel); color: var(--text); }
+#qrDialog::backdrop { background: rgba(0, 0, 0, .6); }
+.qr-body { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 20px; max-width: 320px; text-align: center; }
+.qr-body h3 { margin: 0; font-size: 16px; }
+.qr-body img { width: 240px; height: 240px; border-radius: var(--r-sm); background: #fff; }
+.qr-url { margin: 0; max-width: 100%; overflow-wrap: anywhere; color: var(--muted); font: 12px var(--mono); }
+.qr-body .dlg-actions { width: 100%; }
+.qr-body .dlg-actions .btn { flex: 1; }
+.call-banner { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 12px; width: min(560px, calc(100vw - 24px)); padding: 12px 12px 12px 16px; border-radius: var(--r-lg); background: var(--warn); color: var(--on-warn); box-shadow: 0 12px 32px rgba(0, 0, 0, .5); }
+.call-banner[hidden] { display: none; }
+.call-banner div { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.call-banner b { font-size: 16px; line-height: 22px; }
+.call-banner small { font-size: 12px; opacity: .8; }
+.call-banner .btn { background: var(--on-warn); border-color: var(--on-warn); color: var(--warn); }
+.call-banner.flash { animation: call-flash .4s ease-in-out 3 alternate; }
+@keyframes call-flash { to { transform: translateX(-50%) scale(1.03); } }
+@media (prefers-reduced-motion: reduce) { .call-banner.flash { animation: none; } }
 /* การ์ดจอผู้พูด */
 .pres-card { display: flex; flex-direction: column; gap: 10px; margin: 12px 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-2); }
 .pres-card.has-msg { border-color: var(--warn); box-shadow: inset 3px 0 0 var(--warn); }

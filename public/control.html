@@ -190,6 +190,15 @@
         <button class="btn icon small" id="presCopy" type="button" title="คัดลอกลิงก์" aria-label="คัดลอกลิงก์จอผู้พูด"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>
         <a class="btn small" target="_blank" rel="noopener" id="presOpen" title="เปิดในแท็บใหม่"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>เปิด</a>
       </div>
+      <div class="pres-remote">
+        <div class="pres-remote-head"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg><b>รีโมตมือถือของผู้พูด</b><span class="out-clients" id="remoteClients"></span></div>
+        <div class="out-url">
+          <input readonly class="url" id="remoteUrl" aria-label="ลิงก์รีโมตมือถือ">
+          <button class="btn icon small" id="remoteQr" type="button" title="แสดง QR ให้มือถือสแกน" aria-label="แสดง QR ของรีโมต"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/></svg></button>
+          <button class="btn icon small" id="remoteCopy" type="button" title="คัดลอกลิงก์" aria-label="คัดลอกลิงก์รีโมต"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>
+          <a class="btn small" target="_blank" rel="noopener" id="remoteOpen" title="เปิดในแท็บใหม่"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>เปิด</a>
+        </div>
+      </div>
     </div>
     <div id="outputs"></div>
     <div class="help">
@@ -221,6 +230,22 @@
     </div>
   </form>
 </dialog>
+
+<dialog id="qrDialog" aria-labelledby="qrTitle">
+  <div class="qr-body">
+    <h3 id="qrTitle">สแกนเพื่อเปิดรีโมต</h3>
+    <img id="qrImg" alt="QR code ของลิงก์รีโมต" width="240" height="240">
+    <p class="qr-url" id="qrUrl"></p>
+    <p class="gfx-sub">ใครมีลิงก์นี้เปลี่ยนสไลด์ได้ ให้เฉพาะผู้พูด</p>
+    <div class="dlg-actions"><button type="button" class="btn primary" id="qrClose">ปิด</button></div>
+  </div>
+</dialog>
+
+<div class="call-banner" id="callBanner" role="alert" hidden>
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+  <div><b id="callText"></b><small id="callTime"></small></div>
+  <button type="button" class="btn small" id="callDismiss">รับทราบ</button>
+</div>
 
 <nav class="tabbar" aria-label="มุมมอง">
   <button type="button" data-view="library"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 17.5h7M17.5 14v7"/></svg>คลัง</button>

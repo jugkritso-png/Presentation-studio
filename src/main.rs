@@ -111,12 +111,13 @@ impl Config {
 // ---------------------------------------------------------------------------
 // App state
 // ---------------------------------------------------------------------------
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Role {
     Unknown,
     Control,
     Output,
     Presenter,
+    Remote,
 }
 
 struct Client {
@@ -128,6 +129,8 @@ struct Client {
     size: Option<String>,
     access: Access,
     tx: mpsc::UnboundedSender<Message>,
+    /// เวลาที่กดเรียกทีมล่าสุด (กันกดรัว)
+    last_call: u64,
 }
 
 struct App {
@@ -188,7 +191,7 @@ impl App {
             .map(|c| {
                 json!({
                     "id": c.id,
-                    "role": match c.role { Role::Control => "control", Role::Output => "output", Role::Presenter => "presenter", Role::Unknown => "unknown" },
+                    "role": match c.role { Role::Control => "control", Role::Output => "output", Role::Presenter => "presenter", Role::Remote => "remote", Role::Unknown => "unknown" },
                     "output": c.output, "ip": c.ip, "since": c.since, "size": c.size,
                 })
             })
@@ -208,7 +211,7 @@ impl App {
     }
 
     fn access(&self, headers: &HeaderMap, q: &KeyQuery) -> Access {
-        self.auth.access(headers, q.key.as_deref(), q.t.as_deref())
+        self.auth.access(headers, q.key.as_deref(), q.t.as_deref(), q.r.as_deref())
     }
 
     /// คืน Some(response ปฏิเสธ) ถ้าสิทธิ์ไม่พอ
@@ -311,6 +314,7 @@ const CONTROL_HTML: &str = include_str!("../public/control.html");
 const OUTPUT_HTML: &str = include_str!("../public/output.html");
 const LOGIN_HTML: &str = include_str!("../public/login.html");
 const PRESENTER_HTML: &str = include_str!("../public/presenter.html");
+const REMOTE_HTML: &str = include_str!("../public/remote.html");
 const ASSETS: &[(&str, &str, &str)] = &[
     ("control.js", "text/javascript; charset=utf-8", include_str!("../public/control.js")),
     ("control.css", "text/css; charset=utf-8", include_str!("../public/control.css")),
@@ -319,6 +323,7 @@ const ASSETS: &[(&str, &str, &str)] = &[
     ("rundown.js", "text/javascript; charset=utf-8", include_str!("../public/rundown.js")),
     ("presenter.js", "text/javascript; charset=utf-8", include_str!("../public/presenter.js")),
     ("graphics.js", "text/javascript; charset=utf-8", include_str!("../public/graphics.js")),
+    ("remote.js", "text/javascript; charset=utf-8", include_str!("../public/remote.js")),
 ];
 
 fn html(body: &'static str) -> Response {
@@ -384,6 +389,7 @@ async fn api_info(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers:
         "authEnabled": app.auth.enabled(),
         // โทเคนใส่ในลิงก์ output เฉพาะเมื่อเปิดระบบล็อกอิน
         "outputToken": if app.auth.enabled() { Some(app.auth.output_token.clone()) } else { None },
+        "remoteToken": if app.auth.enabled() { Some(app.auth.remote_token.clone()) } else { None },
         "publicUrl": app.cfg.public_url,
     }))
     .into_response()
@@ -407,6 +413,8 @@ async fn api_state(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers
 struct KeyQuery {
     key: Option<String>,
     t: Option<String>,
+    /// โทเคนรีโมตมือถือ
+    r: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -443,6 +451,51 @@ fn screen_page(app: &Shared, q: &KeyQuery, headers: &HeaderMap, page: &'static s
         }
     }
     res
+}
+
+/// รีโมตมือถือ: ต้องมีโทเคนรีโมต (?r=) หรือเข้าสู่ระบบผู้ควบคุม
+async fn remote_page(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers: HeaderMap) -> Response {
+    if app.access(&headers, &q) < Access::Remote {
+        let body = "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><body style=\"background:#090b0f;color:#ccc;font:16px system-ui;padding:24px\">\
+            ลิงก์รีโมตต้องมีโทเคน <code>?r=…</code> — สแกน QR หรือคัดลอกลิงก์จากการ์ดจอผู้พูดในหน้าควบคุม</body>";
+        return (StatusCode::UNAUTHORIZED, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response();
+    }
+    let mut res = html(REMOTE_HTML);
+    if let Some(t) = q.r.as_deref().filter(|t| app.auth.is_remote_token(t)) {
+        let c = auth::set_cookie(auth::REMOTE_COOKIE, t, 30 * 86400, auth::is_https(&headers));
+        if let Ok(v) = HeaderValue::from_str(&c) {
+            res.headers_mut().append(header::SET_COOKIE, v);
+        }
+    }
+    res
+}
+
+#[derive(Deserialize)]
+struct QrQuery {
+    text: String,
+}
+
+/// QR code (SVG) ของลิงก์ ให้มือถือสแกนเปิดรีโมต / จอ
+async fn api_qr(State(app): State<Shared>, Query(q): Query<KeyQuery>, Query(qr): Query<QrQuery>, headers: HeaderMap) -> Response {
+    if let Some(deny) = app.require(&headers, &q, Access::Admin) {
+        return deny;
+    }
+    if qr.text.len() > 1000 {
+        return api_error(StatusCode::BAD_REQUEST, "ข้อความยาวเกินไป");
+    }
+    match qrcode::QrCode::new(qr.text.as_bytes()) {
+        Ok(code) => {
+            let svg = code
+                .render::<qrcode::render::svg::Color>()
+                .min_dimensions(240, 240)
+                .quiet_zone(true)
+                .dark_color(qrcode::render::svg::Color("#000000"))
+                .light_color(qrcode::render::svg::Color("#ffffff"))
+                .build();
+            ([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "no-store")], svg).into_response()
+        }
+        Err(_) => api_error(StatusCode::BAD_REQUEST, "สร้าง QR ไม่ได้"),
+    }
 }
 
 async fn login_page(State(app): State<Shared>) -> Response {
@@ -1250,6 +1303,7 @@ async fn client_loop(app: Shared, socket: WebSocket, ip: String, access: Access)
             size: None,
             access,
             tx,
+            last_call: 0,
         },
     );
 
@@ -1293,7 +1347,8 @@ fn on_ws_message(app: &Shared, key: u64, text: &str) {
         Some("hello") => {
             let role_name = msg.get("role").and_then(Value::as_str);
             let is_control = role_name == Some("control");
-            let is_presenter = role_name == Some("presenter");
+            let is_presenter = role_name == Some("presenter") || role_name == Some("remote");
+            let is_remote = role_name == Some("remote");
             let output: String = msg
                 .get("output")
                 .and_then(Value::as_str)
@@ -1304,7 +1359,7 @@ fn on_ws_message(app: &Shared, key: u64, text: &str) {
             let (id, authed) = {
                 let mut clients = app.clients.lock().unwrap();
                 let Some(c) = clients.get_mut(&key) else { return };
-                c.role = if is_control { Role::Control } else if is_presenter { Role::Presenter } else { Role::Output };
+                c.role = if is_control { Role::Control } else if is_remote { Role::Remote } else if is_presenter { Role::Presenter } else { Role::Output };
                 c.output = (!is_control && !is_presenter).then(|| output.clone());
                 if let Some(given) = msg.get("key").and_then(Value::as_str) {
                     if app.auth.check_password(given) {
@@ -1345,15 +1400,29 @@ fn on_ws_message(app: &Shared, key: u64, text: &str) {
             app.broadcast_clients();
         }
         Some("cmd") => {
-            let (is_control, authed) = {
+            let (role, access) = {
                 let clients = app.clients.lock().unwrap();
                 let Some(c) = clients.get(&key) else { return };
-                (c.role == Role::Control, c.access == Access::Admin)
+                (c.role, c.access)
             };
-            if !is_control {
+            let action = msg.get("action").and_then(Value::as_str).unwrap_or("");
+            // รีโมตมือถือสั่งได้เฉพาะคำสั่งชุดเล็ก
+            if role == Role::Remote {
+                if access < Access::Remote || !REMOTE_ACTIONS.contains(&action) {
+                    send_to(app, key, &json!({ "type": "error", "error": "รีโมตใช้คำสั่งนี้ไม่ได้" }));
+                    return;
+                }
+                if action == "callTeam" {
+                    call_team(app, key, &msg);
+                    return;
+                }
+                if action == "media" && msg.get("op").and_then(Value::as_str) != Some("toggle") {
+                    return;
+                }
+            } else if role != Role::Control {
                 return;
             }
-            if !authed {
+            if access != Access::Admin && role == Role::Control {
                 send_to(app, key, &json!({ "type": "error", "error": "กรุณาเข้าสู่ระบบ" }));
                 return;
             }
@@ -1381,6 +1450,26 @@ fn on_ws_message(app: &Shared, key: u64, text: &str) {
         }
         _ => {}
     }
+}
+
+/// คำสั่งที่รีโมตมือถือใช้ได้
+const REMOTE_ACTIONS: [&str; 7] = ["next", "prev", "first", "last", "blackoutAll", "media", "callTeam"];
+
+/// ผู้พูดกด "เรียกทีม" บนรีโมต → แจ้งทุกหน้าควบคุม
+fn call_team(app: &Shared, key: u64, msg: &Value) {
+    let now = now_ms();
+    {
+        let mut clients = app.clients.lock().unwrap();
+        let Some(c) = clients.get_mut(&key) else { return };
+        if now.saturating_sub(c.last_call) < 3000 {
+            return;
+        }
+        c.last_call = now;
+    }
+    let text: String = msg.get("text").and_then(Value::as_str).unwrap_or("").trim().chars().take(120).collect();
+    let text = if text.is_empty() { "ผู้พูดเรียกทีม".to_string() } else { text };
+    app.send_where(&json!({ "type": "call", "text": text, "at": now }), |c| c.role == Role::Control);
+    send_to(app, key, &json!({ "type": "callSent", "at": now }));
 }
 
 // ---------------------------------------------------------------------------
@@ -1488,6 +1577,8 @@ async fn main() {
         .route("/logout", post(logout))
         .route("/output/{name}", get(output_page))
         .route("/presenter", get(presenter_page))
+        .route("/remote", get(remote_page))
+        .route("/api/qr", get(api_qr))
         .route("/static/{file}", get(static_asset))
         .route("/media/{id}/{file}", get(media))
         .route("/api/info", get(api_info))
