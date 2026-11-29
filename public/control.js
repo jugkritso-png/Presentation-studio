@@ -74,6 +74,7 @@
         case 'time': PSMedia.onTime(msg); break;
         case 'state': state = msg.state; renderAll(); if (window.PSRundown) PSRundown.render(); if (window.PSGraphics) PSGraphics.render(); break;
         case 'clients': clients = msg.clients; renderOutputs(); break;
+        case 'call': showCall(msg); break;
         case 'error': toast(msg.error); break;
       }
     };
@@ -602,6 +603,7 @@
     return `${base}/presenter${outputToken ? `?t=${encodeURIComponent(outputToken)}` : ''}`;
   }
   function renderPresenter() {
+    renderRemote();
     const url = presenterUrl();
     if ($('#presUrl').value !== url) { $('#presUrl').value = url; $('#presOpen').href = url; }
     const n = clients.filter((c) => c.role === 'presenter').length;
@@ -614,6 +616,57 @@
     if (document.activeElement !== input && input.dataset.sent !== msg) { input.value = msg; input.dataset.sent = msg; }
     for (const b of $$('#presPresets .chip')) b.setAttribute('aria-pressed', String(b.textContent === msg));
   }
+  // ---------- รีโมตมือถือ ----------
+  function remoteUrl() {
+    if (window.PS_DEMO) return `${location.origin}${PSMedia.base}/remote.html`;
+    const base = publicUrl || `${location.protocol}//${serverHost}`;
+    return `${base}/remote${remoteToken ? `?r=${encodeURIComponent(remoteToken)}` : ''}`;
+  }
+  function renderRemote() {
+    const url = remoteUrl();
+    if ($('#remoteUrl').value !== url) { $('#remoteUrl').value = url; $('#remoteOpen').href = url; }
+    const n = clients.filter((c) => c.role === 'remote').length;
+    $('#remoteClients').textContent = n ? `${n} เครื่องเชื่อมต่อ` : '';
+  }
+  $('#remoteCopy').addEventListener('click', () => {
+    const url = $('#remoteUrl').value;
+    (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject())
+      .then(() => toast('คัดลอกลิงก์แล้ว'), () => { $('#remoteUrl').select(); document.execCommand('copy'); toast('คัดลอกลิงก์แล้ว'); });
+  });
+  const qrDlg = $('#qrDialog');
+  $('#remoteQr').addEventListener('click', () => {
+    const url = $('#remoteUrl').value;
+    $('#qrImg').src = window.PS_DEMO ? `${PSMedia.base}/demo-data/remote-qr.svg` : `/api/qr?text=${encodeURIComponent(url)}`;
+    $('#qrUrl').textContent = url;
+    qrDlg.showModal();
+  });
+  $('#qrClose').addEventListener('click', () => qrDlg.close());
+  qrDlg.addEventListener('click', (e) => { if (e.target === qrDlg) qrDlg.close(); });
+
+  // ผู้พูดกดเรียกทีมจากรีโมต
+  function beep() {
+    try {
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      [0, 0.22].forEach((t) => {
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.frequency.value = 880; g.gain.setValueAtTime(0.0001, ac.currentTime + t);
+        g.gain.exponentialRampToValueAtTime(0.2, ac.currentTime + t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + t + 0.18);
+        o.connect(g).connect(ac.destination); o.start(ac.currentTime + t); o.stop(ac.currentTime + t + 0.2);
+      });
+      setTimeout(() => ac.close(), 800);
+    } catch { /* ไม่มีเสียงก็ยังเห็นแถบแจ้งเตือน */ }
+  }
+  function showCall(msg) {
+    $('#callText').textContent = msg.text || 'ผู้พูดเรียกทีม';
+    $('#callTime').textContent = `จากรีโมตผู้พูด · ${new Date(msg.at || Date.now()).toLocaleTimeString('th-TH', { hour12: false })}`;
+    const b = $('#callBanner');
+    b.hidden = false;
+    b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash');
+    beep();
+  }
+  $('#callDismiss').addEventListener('click', () => { $('#callBanner').hidden = true; });
+
   const sendMessage = (text) => { cmd('presenterMessage', { text }); $('#presMsg').dataset.sent = ''; };
   $('#presForm').addEventListener('submit', (e) => { e.preventDefault(); sendMessage($('#presMsg').value); $('#presMsg').blur(); });
   $('#presClear').addEventListener('click', () => { $('#presMsg').value = ''; sendMessage(''); });
@@ -838,8 +891,10 @@
   let serverHost = location.host;
   let publicUrl = '';
   let outputToken = '';
+  let remoteToken = '';
   fetch('/api/info').then((r) => { if (r.status === 401) { toLogin(); throw new Error('auth'); } return r.json(); }).then((info) => {
     outputToken = info.outputToken || '';
+    remoteToken = info.remoteToken || '';
     // เปิดจากลิงก์สาธารณะอยู่แล้วให้ใช้โดเมนนั้น ถ้าเปิดใน LAN ใช้ IP ในวง LAN
     if (info.publicUrl && !/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname)) publicUrl = info.publicUrl;
     document.getElementById('logoutForm').hidden = !info.authEnabled;

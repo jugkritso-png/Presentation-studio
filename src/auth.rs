@@ -17,6 +17,7 @@ type HmacSha256 = Hmac<Sha256>;
 
 pub const SESSION_COOKIE: &str = "ps_session";
 pub const OUTPUT_COOKIE: &str = "ps_out";
+pub const REMOTE_COOKIE: &str = "ps_remote";
 const SESSION_DAYS: u64 = 30;
 const MAX_FAILS: u32 = 10;
 const FAIL_WINDOW: Duration = Duration::from_secs(15 * 60);
@@ -24,7 +25,10 @@ const FAIL_WINDOW: Duration = Duration::from_secs(15 * 60);
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Access {
     None,
+    /// ดูอย่างเดียว (จอ output / จอผู้พูด)
     Output,
+    /// รีโมตมือถือ: เปลี่ยนสไลด์ จอดำ เรียกทีม ได้เท่านั้น
+    Remote,
     Admin,
 }
 
@@ -32,6 +36,7 @@ pub struct Auth {
     password: Option<String>,
     secret: Vec<u8>,
     pub output_token: String,
+    pub remote_token: String,
     fails: Mutex<HashMap<String, (u32, Instant)>>,
 }
 
@@ -62,7 +67,8 @@ impl Auth {
         let token = output_token_env
             .or_else(|| saved["outputToken"].as_str().map(String::from))
             .unwrap_or_else(|| random_hex(12));
-        let out = serde_json::json!({ "secret": secret, "outputToken": token });
+        let remote = saved["remoteToken"].as_str().map(String::from).unwrap_or_else(|| random_hex(12));
+        let out = serde_json::json!({ "secret": secret, "outputToken": token, "remoteToken": remote });
         if out != saved {
             let _ = std::fs::write(&file, serde_json::to_vec_pretty(&out).unwrap_or_default());
             #[cfg(unix)]
@@ -76,7 +82,7 @@ impl Auth {
         if let Some(p) = &password {
             key.extend_from_slice(Sha256::digest(p.as_bytes()).as_slice());
         }
-        Self { password, secret: key, output_token: token, fails: Mutex::new(HashMap::new()) }
+        Self { password, secret: key, output_token: token, remote_token: remote, fails: Mutex::new(HashMap::new()) }
     }
 
     pub fn enabled(&self) -> bool {
@@ -106,7 +112,7 @@ impl Auth {
     }
 
     /// ระดับสิทธิ์ของคำขอนี้ (คุกกี้ / header / query)
-    pub fn access(&self, headers: &HeaderMap, query_key: Option<&str>, query_token: Option<&str>) -> Access {
+    pub fn access(&self, headers: &HeaderMap, query_key: Option<&str>, query_token: Option<&str>, query_remote: Option<&str>) -> Access {
         if self.password.is_none() {
             return Access::Admin;
         }
@@ -116,6 +122,10 @@ impl Auth {
         let key = headers.get("x-access-key").and_then(|v| v.to_str().ok()).or(query_key);
         if key.is_some_and(|k| self.check_password(k)) {
             return Access::Admin;
+        }
+        let remote = query_remote.or_else(|| cookie(headers, REMOTE_COOKIE));
+        if remote.is_some_and(|t| ct_eq(t, &self.remote_token)) {
+            return Access::Remote;
         }
         let token = query_token
             .or_else(|| headers.get("x-output-token").and_then(|v| v.to_str().ok()))
@@ -128,6 +138,10 @@ impl Auth {
 
     pub fn is_output_token(&self, t: &str) -> bool {
         ct_eq(t, &self.output_token)
+    }
+
+    pub fn is_remote_token(&self, t: &str) -> bool {
+        ct_eq(t, &self.remote_token)
     }
 
     // ---- ป้องกันการเดารหัสผ่าน ----
@@ -210,7 +224,7 @@ mod tests {
 
     #[test]
     fn open_without_password() {
-        assert_eq!(auth(None).access(&HeaderMap::new(), None, None), Access::Admin);
+        assert_eq!(auth(None).access(&HeaderMap::new(), None, None, None), Access::Admin);
     }
 
     #[test]
@@ -219,10 +233,10 @@ mod tests {
         let (cookie_val, _) = a.new_session();
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, HeaderValue::from_str(&format!("x=1; {SESSION_COOKIE}={cookie_val}")).unwrap());
-        assert_eq!(a.access(&h, None, None), Access::Admin);
+        assert_eq!(a.access(&h, None, None, None), Access::Admin);
         let tampered = cookie_val.replacen('1', "2", 1);
         h.insert(header::COOKIE, HeaderValue::from_str(&format!("{SESSION_COOKIE}={tampered}")).unwrap());
-        assert_eq!(a.access(&h, None, None), Access::None);
+        assert_eq!(a.access(&h, None, None, None), Access::None);
         // รหัสผ่านใหม่ = session เดิมใช้ไม่ได้
         let b = Auth { password: Some("other".into()), ..auth(Some("x")) };
         assert!(!b.session_valid(&cookie_val));
@@ -231,9 +245,15 @@ mod tests {
     #[test]
     fn output_token_and_key() {
         let a = auth(Some("secret"));
-        assert_eq!(a.access(&HeaderMap::new(), None, Some("tok123")), Access::Output);
-        assert_eq!(a.access(&HeaderMap::new(), None, Some("wrong")), Access::None);
-        assert_eq!(a.access(&HeaderMap::new(), Some("secret"), None), Access::Admin);
+        assert_eq!(a.access(&HeaderMap::new(), None, Some("tok123"), None), Access::Output);
+        assert_eq!(a.access(&HeaderMap::new(), None, Some("wrong"), None), Access::None);
+        assert_eq!(a.access(&HeaderMap::new(), Some("secret"), None, None), Access::Admin);
+        // โทเคนรีโมตเป็นคนละตัวกับโทเคนจอ และสิทธิ์สูงกว่าจอแต่ต่ำกว่าผู้ควบคุม
+        let r = a.remote_token.clone();
+        assert_ne!(r, a.output_token);
+        assert_eq!(a.access(&HeaderMap::new(), None, None, Some(&r)), Access::Remote);
+        assert_eq!(a.access(&HeaderMap::new(), None, None, Some("tok123")), Access::None);
+        assert!(Access::Output < Access::Remote && Access::Remote < Access::Admin);
     }
 
     #[test]

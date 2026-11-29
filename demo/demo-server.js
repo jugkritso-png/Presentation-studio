@@ -578,7 +578,7 @@ function onWs(c, text) {
   let msg;
   try { msg = JSON.parse(text); } catch { return; }
   if (msg.type === 'hello') {
-    c.role = msg.role === 'control' ? 'control' : msg.role === 'presenter' ? 'presenter' : 'output';
+    c.role = ['control', 'presenter', 'remote'].includes(msg.role) ? msg.role : 'output';
     c.output = c.role === 'output' ? String(msg.output || 'stream').slice(0, 32) : undefined;
     if (c.role === 'output' && validName(c.output) && !state.outputs[c.output]) {
       state.outputs[c.output] = outputFor(c.output);
@@ -593,6 +593,21 @@ function onWs(c, text) {
   } else if (msg.type === 'report') {
     c.size = String(msg.size || '').slice(0, 32);
     broadcastClients();
+  } else if (msg.type === 'cmd' && c.role === 'remote') {
+    // รีโมตมือถือ: คำสั่งชุดเล็กเหมือนเซิร์ฟเวอร์จริง
+    const allowed = ['next', 'prev', 'first', 'last', 'blackoutAll', 'media', 'callTeam'];
+    if (!allowed.includes(msg.action) || (msg.action === 'media' && msg.op !== 'toggle')) { sendTo(c, { type: 'error', error: 'รีโมตใช้คำสั่งนี้ไม่ได้' }); return; }
+    if (msg.action === 'callTeam') {
+      const t = now();
+      if (t - (c.lastCall || 0) < 3000) return;
+      c.lastCall = t;
+      const text = (typeof msg.text === 'string' && msg.text.trim().slice(0, 120)) || 'ผู้พูดเรียกทีม';
+      broadcast({ type: 'call', text, at: t }, (x) => x.role === 'control');
+      sendTo(c, { type: 'callSent', at: t });
+      return;
+    }
+    const out = handleCommand(msg, now());
+    if (out === 'state' || out === 'both') broadcastState();
   } else if (msg.type === 'cmd' && c.role === 'control') {
     const out = handleCommand(msg, now());
     if (!out) return;
