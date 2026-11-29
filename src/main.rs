@@ -262,6 +262,13 @@ fn load_state(cfg: &Config, studio: &mut Studio) {
             studio.state.settings = saved.settings;
             studio.state.rundown = saved.rundown;
             studio.state.message = saved.message;
+            studio.state.graphics = saved.graphics;
+            studio.state.graphics.l3_on = false; // เปิดใหม่: ไม่ค้างชื่อผู้พูดบนจอ
+            let lib = &studio.library;
+            let g = &mut studio.state.graphics;
+            if g.logo_pid.as_ref().is_some_and(|p| !lib.contains_key(p)) { g.logo_pid = None; }
+            if g.loop_pid.as_ref().is_some_and(|p| !lib.contains_key(p)) { g.loop_pid = None; }
+            if g.bg.as_ref().is_some_and(|r| !lib.contains_key(&r.pid)) { g.bg = None; }
             let lib = &studio.library;
             for it in studio.state.rundown.items.iter_mut() {
                 if it.pid.as_ref().is_some_and(|p| !lib.contains_key(p)) {
@@ -311,6 +318,7 @@ const ASSETS: &[(&str, &str, &str)] = &[
     ("media.js", "text/javascript; charset=utf-8", include_str!("../public/media.js")),
     ("rundown.js", "text/javascript; charset=utf-8", include_str!("../public/rundown.js")),
     ("presenter.js", "text/javascript; charset=utf-8", include_str!("../public/presenter.js")),
+    ("graphics.js", "text/javascript; charset=utf-8", include_str!("../public/graphics.js")),
 ];
 
 fn html(body: &'static str) -> Response {

@@ -80,4 +80,12 @@ slide("สลับจอได้อิสระ", "", ["Blackout / Freeze ท�
 slide("ขอบคุณ", "ลองเปิด Playlist “ช่วงพักเบรก” และหน้าเว็บ “ผลโหวตสด” ในคลัง",
       notes="ขอบคุณ แล้วเชิญเข้าช่วงถาม-ตอบ")
 prs.save(os.path.join(out, "ตัวอย่างงานนำเสนอ.pptx"))
+
+# โลโก้พื้นโปร่งใส สำหรับลองกราฟิกซ้อน
+from PIL import Image, ImageDraw
+logo = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+d = ImageDraw.Draw(logo)
+d.rounded_rectangle((16, 16, 496, 496), radius=110, fill=(239, 68, 68, 255))
+d.ellipse((176, 176, 336, 336), fill=(255, 255, 255, 255))
+logo.save(os.path.join(out, "Logo.png"))
 print("สร้างไฟล์ตัวอย่างใน", out)

@@ -16,7 +16,7 @@
   document.title = `Output: ${NAME}`;
 
   const $ = (id) => document.getElementById(id);
-  const root = $('root'), canvas = $('canvas'), area = $('area'), black = $('black');
+  const root = $('root'), canvas = $('canvas'), area = $('area'), black = $('black'), gfx = $('gfx');
   const unmute = $('unmute');
   const test = $('test'), ident = $('ident'), status = $('status'), hint = $('hint');
   let current = null;      // layer ที่กำลังแสดง { key, el, box, img, videos }
@@ -62,6 +62,7 @@
       left: (s.offsetX || 0) / dpr + 'px', top: (s.offsetY || 0) / dpr + 'px',
       width: cw + 'px', height: ch + 'px',
     });
+    gfx.style.setProperty('--u', ch / 100 + 'px');
 
     // ขนาดพื้นที่สไลด์
     const k = (s.scale || 100) / 100;
@@ -203,15 +204,57 @@
     return !!(st && st.playlist && st.playlist.black && st.program && st.playlist.pid === st.program.pid);
   }
 
+  // ---------- แหล่งภาพของจอนี้ ----------
+  const sourceOf = () => (['pgm', 'bg', 'loop', 'black'].includes(settings.source) ? settings.source : 'pgm');
+
+  /** Playlist วน: ทุกจอคำนวณจากเวลาเซิร์ฟเวอร์เหมือนกัน จึงเล่นคลิปเดียวกัน ณ เวลาเดียวกัน */
+  function loopPosition() {
+    const g = lastState && lastState.graphics;
+    const p = g && g.loopPid && library.get(g.loopPid);
+    if (!p || !p.playlist || !p.playlist.items.length) return null;
+    const durs = p.playlist.items.map((it) => {
+      const src = library.get(it.pid);
+      return Math.max(1, (src && PSMedia.itemDuration(src, p.playlist)) || 10);
+    });
+    const cycle = durs.reduce((a, b) => a + b, 0);
+    let t = (((PSMedia.serverNow() - (g.loopSince || 0)) / 1000) % cycle + cycle) % cycle;
+    let i = 0;
+    while (i < durs.length - 1 && t >= durs[i]) { t -= durs[i]; i++; }
+    return { ref: { pid: p.id, slide: i + 1 }, offset: t };
+  }
+
+  let loopKey = '';
+  function refForSource() {
+    const src = sourceOf();
+    if (src !== 'loop') loopKey = '';
+    if (src === 'black') return null;
+    if (src === 'bg') return (lastState.graphics && lastState.graphics.bg) || null;
+    if (src === 'loop') {
+      const lp = loopPosition();
+      loopKey = lp ? `${lp.ref.pid}:${lp.ref.slide}` : '';
+      return lp ? lp.ref : null;
+    }
+    return settings.freeze ? settings.frozen : lastState.program;
+  }
+
   // ---------- วิดีโอ ----------
   let audioBlocked = false;
   function syncMedia() {
     if (!current || !lastState) return;
+    const loop = sourceOf() === 'loop' ? loopPosition() : null;
+    if (loop) {
+      // ถึงคลิปถัดไปของรอบ: เปลี่ยนภาพครั้งเดียว (ระหว่างโหลดภาพใหม่ไม่สั่งซ้ำ)
+      const key = `${loop.ref.pid}:${loop.ref.slide}`;
+      if (key !== loopKey) { loopKey = key; render(); return; }
+      if (!(loop.ref.pid === current.ref.pid && loop.ref.slide === current.ref.slide)) return; // ยังเป็นภาพเก่าระหว่างเปลี่ยน
+    }
     const audio = settings.audio === true && !settings.blackout && !playlistBlack();
     if (current.live && current.live.tagName === 'VIDEO') current.live.muted = !audio;
     const volume = Math.max(0, Math.min(100, Number(settings.volume ?? 100))) / 100;
     for (const el of current.videos) {
-      const ps = PSMedia.playStateFor(lastState, current.ref.pid, current.ref.slide, el._info.id);
+      const ps = loop
+        ? { playing: true, started: true, pos: 0, base: PSMedia.serverNow() - loop.offset * 1000 }
+        : PSMedia.playStateFor(lastState, current.ref.pid, current.ref.slide, el._info.id);
       PSMedia.sync(el, ps, {
         audio, volume,
         onBlocked: () => {
@@ -221,7 +264,51 @@
       });
     }
   }
-  setInterval(syncMedia, 250);
+  setInterval(() => { syncMedia(); renderGfx(); }, 250);
+
+  // ---------- กราฟิกซ้อน ----------
+  const pad = (n) => String(n).padStart(2, '0');
+  function renderGfx() {
+    if (!lastState) return;
+    const g = lastState.graphics || {};
+    const on = new Set(settings.gfx || []);
+    // ชื่อผู้พูด
+    const l3 = $('l3');
+    const showL3 = on.has('l3') && g.l3On && !!(g.l3Name || g.l3Title);
+    if ($('l3Name').textContent !== (g.l3Name || '')) $('l3Name').textContent = g.l3Name || '';
+    if ($('l3Title').textContent !== (g.l3Title || '')) $('l3Title').textContent = g.l3Title || '';
+    l3.classList.toggle('on', showL3);
+    // โลโก้
+    const logo = $('logo');
+    const logoSrc = on.has('logo') && g.logoPid ? srcFor({ pid: g.logoPid, slide: 1 }) : '';
+    if (logoSrc && logo.dataset.src !== logoSrc) { logo.dataset.src = logoSrc; logo.src = logoSrc; }
+    logo.classList.toggle('on', !!logoSrc);
+    if (logoSrc) {
+      const pos = g.logoPos || 'tr';
+      const m = 'calc(var(--u) * 3)';
+      Object.assign(logo.style, {
+        height: `calc(var(--u) * ${g.logoSize || 10})`, opacity: String((g.logoOpacity ?? 90) / 100),
+        top: pos[0] === 't' ? m : 'auto', bottom: pos[0] === 'b' ? m : 'auto',
+        left: pos[1] === 'l' ? m : 'auto', right: pos[1] === 'r' ? m : 'auto',
+      });
+    }
+    // นับถอยหลังถึงเวลา HH:MM ของวันนี้
+    const count = $('count');
+    let left = -1;
+    if (on.has('count') && /^\d\d:\d\d$/.test(g.countTo || '')) {
+      const now = new Date(PSMedia.serverNow());
+      const target = new Date(now);
+      target.setHours(+g.countTo.slice(0, 2), +g.countTo.slice(3), 0, 0);
+      left = Math.ceil((target - now) / 1000);
+    }
+    count.classList.toggle('on', left > 0);
+    if (left > 0) {
+      const h = Math.floor(left / 3600), mm = Math.floor((left % 3600) / 60), ss = left % 60;
+      $('countTime').textContent = h ? `${h}:${pad(mm)}:${pad(ss)}` : `${pad(mm)}:${pad(ss)}`;
+      $('countLabel').textContent = g.countLabel || '';
+      $('countLabel').hidden = !g.countLabel;
+    }
+  }
   unmute.addEventListener('click', () => {
     audioBlocked = false;
     unmute.classList.remove('on');
@@ -235,11 +322,14 @@
     const s = lastState.outputs[NAME] || {};
     settings = { ...s, ...overrides };
     layout();
-    const ref = settings.freeze ? settings.frozen : lastState.program;
-    const blackout = !!settings.blackout || (!settings.freeze && playlistBlack());
+    const src = sourceOf();
+    const ref = refForSource();
+    const blackout = !!settings.blackout || (src === 'pgm' && !settings.freeze && playlistBlack());
     const transparent = String(settings.background).toLowerCase() === 'transparent';
-    area.style.opacity = blackout ? '0' : '1';
-    black.classList.toggle('on', blackout && !transparent);
+    area.style.opacity = blackout || src === 'black' ? '0' : '1';
+    gfx.style.opacity = settings.blackout ? '0' : '1';
+    black.classList.toggle('on', blackout && !transparent); // แหล่งภาพ "จอดำ" ยังแสดงกราฟิกซ้อนได้
+    renderGfx();
     show(ref);
     syncMedia();
     // โหลดล่วงหน้า 2 สไลด์ถัดไปและ 1 สไลด์ก่อนหน้า (ช่วยมากเมื่อใช้ผ่านอินเทอร์เน็ต)

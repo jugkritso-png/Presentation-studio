@@ -19,8 +19,14 @@ const OUTPUT_DEFAULT = {
   label: 'Output', fit: 'contain', background: '#000000', transition: 'fade', transitionMs: 400,
   scale: 100, alignX: 50, alignY: 50, canvasWidth: 0, canvasHeight: 0, offsetX: 0, offsetY: 0, radius: 0,
   blackout: false, freeze: false, frozen: null, testPattern: false, audio: false, volume: 100,
+  source: 'pgm', gfx: [],
 };
-const outputFor = (name) => ({ ...OUTPUT_DEFAULT, label: name === 'led' ? 'จอ LED' : name === 'stream' ? 'Live Stream' : name, audio: name === 'stream' });
+const GFX_DEFAULT = {
+  l3Name: '', l3Title: '', l3On: false, l3Since: 0, l3Auto: 8,
+  logoPid: null, logoOpacity: 90, logoPos: 'tr', logoSize: 10,
+  countTo: '', countLabel: 'เริ่มงานใน', bg: null, loopPid: null, loopSince: 0,
+};
+const outputFor = (name) => ({ ...OUTPUT_DEFAULT, gfx: [], label: name === 'led' ? 'จอ LED' : name === 'stream' ? 'Live Stream' : name, audio: name === 'stream' });
 const validName = (n) => typeof n === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(n);
 
 let library = new Map();
@@ -30,6 +36,7 @@ const state = {
   media: null, settings: { nextPlaysVideo: true }, playlist: null,
   rundown: { title: '', startTime: '', items: [], current: null, itemStarted: 0, showStarted: null, heldAt: null, actuals: {} },
   message: '',
+  graphics: { ...GFX_DEFAULT },
 };
 const ready = (async () => {
   const items = await (await fetch('demo-data/library.json')).json();
@@ -38,9 +45,12 @@ const ready = (async () => {
   const deck = items.find((p) => p.kind !== 'video' && !p.playlist && p.pages > 1);
   const pl = items.find((p) => p.playlist);
   const seg = (title, pid, presenter, planned) => ({ title, pid, slide: 1, presenter, planned });
+  const logo = items.find((p) => p.type === 'png');
+  Object.assign(state.graphics, { l3Name: 'ธนา วงศ์สวัสดิ์', l3Title: 'ผู้อำนวยการฝ่ายผลิตภัณฑ์', logoPid: logo ? logo.id : null, loopPid: pl ? pl.id : null, loopSince: now() });
+  state.outputs.stream.gfx = ['l3', 'logo'];
   rundownUpdate({ title: 'งานเปิดตัวสินค้า', startTime: '', items: [
     seg('เปิดงาน · พิธีกร', null, 'พิธีกร', 120),
-    seg(deck ? deck.name : 'นำเสนอ', deck ? deck.id : null, 'วิทยากร', 600),
+    seg(deck ? deck.name : 'นำเสนอ', deck ? deck.id : null, 'ธนา วงศ์สวัสดิ์', 600),
     seg(pl ? pl.name : 'วิดีโอ', pl ? pl.id : null, '', 180),
     seg('ถาม-ตอบ', null, 'วิทยากร', 300),
   ] });
@@ -166,6 +176,47 @@ function isValidRef(r) {
 }
 
 function tick(t) {
+  const g = state.graphics;
+  const hid = g.l3On && g.l3Auto > 0 && t - g.l3Since >= g.l3Auto * 1000;
+  if (hid) g.l3On = false;
+  return tickPlaylist(t) || hid;
+}
+
+// กราฟิกซ้อน (ตรงกับ Studio::graphics_update)
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+function graphicsUpdate(msg, t) {
+  const g = state.graphics;
+  const before = JSON.stringify(g);
+  const text = (k, n) => (typeof msg[k] === 'string' ? msg[k].trim().slice(0, n) : null);
+  const uint = (k, lo, hi) => (Number.isFinite(Number(msg[k])) && msg[k] !== null && msg[k] !== '' ? Math.min(hi, Math.max(lo, Math.round(Number(msg[k])))) : null);
+  const pidOf = (k) => {
+    if (!(k in msg)) return undefined;
+    if (msg[k] === null || msg[k] === '') return null;
+    return typeof msg[k] === 'string' && isReady(library.get(msg[k])) ? msg[k] : undefined;
+  };
+  let v;
+  if ((v = text('l3Name', 120)) !== null) g.l3Name = v;
+  if ((v = text('l3Title', 160)) !== null) g.l3Title = v;
+  if ((v = uint('l3Auto', 0, 600)) !== null) g.l3Auto = v;
+  if ((v = uint('logoOpacity', 10, 100)) !== null) g.logoOpacity = v;
+  if ((v = uint('logoSize', 3, 40)) !== null) g.logoSize = v;
+  if (['tl', 'tr', 'bl', 'br'].includes(msg.logoPos)) g.logoPos = msg.logoPos;
+  if ((v = text('countTo', 5)) !== null && (v === '' || HHMM.test(v))) g.countTo = v;
+  if ((v = text('countLabel', 80)) !== null) g.countLabel = v;
+  if ((v = pidOf('logoPid')) !== undefined) g.logoPid = v;
+  if ((v = pidOf('loopPid')) !== undefined && (v === null || library.get(v).playlist)) {
+    if (v !== g.loopPid) g.loopSince = t;
+    g.loopPid = v;
+  }
+  if ('bg' in msg) {
+    if (msg.bg === null) g.bg = null;
+    else if (msg.bg && typeof msg.bg.pid === 'string') { const r = clampRef(msg.bg.pid, Number(msg.bg.slide) || 1); if (r) g.bg = r; }
+  }
+  if (g.l3On && !g.l3Name && !g.l3Title) g.l3On = false;
+  return JSON.stringify(g) !== before;
+}
+
+function tickPlaylist(t) {
   const r = state.program, run = state.playlist;
   const def = r && plDef(r.pid);
   if (!def || !run || run.handled === r.slide || run.black) return false;
@@ -291,6 +342,8 @@ function applyOutputPatch(name, patch) {
     else if (k === 'radius') clampSet(k, v, 0, 1000);
     else if (k === 'volume') clampSet(k, v, 0, 100);
     else if (k === 'blackout' || k === 'testPattern' || k === 'audio') o[k] = !!v;
+    else if (k === 'source') { if (['pgm', 'bg', 'loop', 'black'].includes(v)) o.source = v; }
+    else if (k === 'gfx') { if (Array.isArray(v)) o.gfx = ['l3', 'logo', 'count'].filter((x) => v.includes(x)); }
     else if (k === 'freeze') { o.freeze = !!v; o.frozen = o.freeze ? clone(state.program) : null; }
   }
   return true;
@@ -382,6 +435,15 @@ function handleInner(msg, t) {
       const rd = state.rundown;
       if (!rd.current) return null;
       if (rd.heldAt != null) { rd.itemStarted += t - rd.heldAt; rd.heldAt = null; } else rd.heldAt = t;
+      return 'state';
+    }
+    case 'graphics': return graphicsUpdate(msg, t) ? 'state' : null;
+    case 'lowerThird': {
+      const g = state.graphics;
+      const show = typeof msg.show === 'boolean' ? msg.show : !g.l3On;
+      if (show && !g.l3Name && !g.l3Title) return null;
+      g.l3On = show;
+      if (show) g.l3Since = t;
       return 'state';
     }
     case 'presenterMessage': {
@@ -485,6 +547,7 @@ function api(method, path, body) {
     }
     for (const k of ['program', 'preview']) if (state[k] && state[k].pid === id) state[k] = null;
     for (const it of state.rundown.items) if (it.pid === id) it.pid = null;
+    { const g = state.graphics; if (g.logoPid === id) g.logoPid = null; if (g.loopPid === id) g.loopPid = null; if (g.bg && g.bg.pid === id) g.bg = null; }
     if (state.media && state.media.pid === id) state.media = null;
     for (const o of Object.values(state.outputs)) if (o.frozen && o.frozen.pid === id) o.frozen = null;
     syncMedia(t);
