@@ -7,6 +7,7 @@
 
 mod auth;
 mod convert;
+mod discovery;
 mod links;
 mod model;
 mod pptx;
@@ -384,7 +385,7 @@ async fn api_info(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers:
         return deny;
     }
     Json(json!({
-        "capabilities": { "soffice": app.conv.soffice.is_some(), "pdftoppm": app.conv.pdftoppm.is_some(), "ffmpeg": app.conv.ffmpeg.is_some(), "ytdlp": app.conv.ytdlp.is_some() },
+        "capabilities": { "soffice": app.conv.soffice.is_some(), "pdftoppm": app.conv.can_pdf(), "ffmpeg": app.conv.can_video(), "ytdlp": app.conv.ytdlp.is_some(), "helper": app.conv.helper.is_some() },
         "accepted": convert::accepted_ext(),
         "addresses": lan_addresses(),
         "port": app.cfg.port,
@@ -1628,8 +1629,11 @@ async fn main() {
     println!("  Live Stream    http://{main_addr}:{port}/output/stream\n");
     let mark = |ok: bool| if ok { "พร้อม" } else { "ไม่พบ ✘" };
     println!("  LibreOffice (PPT/PPTX): {}", mark(app.conv.soffice.is_some()));
-    println!("  pdftoppm (PDF):         {}", mark(app.conv.pdftoppm.is_some()));
-    println!("  ffmpeg (วิดีโอ):         {}", mark(app.conv.ffmpeg.is_some()));
+    println!("  pdftoppm (PDF):         {}", mark(app.conv.can_pdf()));
+    println!("  ffmpeg (วิดีโอ):         {}", mark(app.conv.can_video()));
+    if app.conv.helper.is_some() {
+        println!("  ตัวช่วยแปลงไฟล์ของระบบ:  พร้อม (PDF / วิดีโอ mp4 · PowerPoint ต้องส่งออกเป็น PDF ก่อน)");
+    }
     println!("  yt-dlp (YouTube):        {}", if app.conv.ytdlp.is_some() { "พร้อม" } else { "ไม่มี (แสดงสดได้)" });
     if app.auth.enabled() {
         println!("  🔒 เปิดระบบล็อกอิน · ลิงก์จอ output ต้องมี ?t={}", app.auth.output_token);
@@ -1656,6 +1660,12 @@ async fn main() {
             let _ = ctrl_c.await;
         }
     };
+
+    // ให้แอปในวง LAN หาเซิร์ฟเวอร์นี้เจอเอง (UDP)
+    if std::env::var("DISCOVERY").map(|v| v != "0").unwrap_or(true) {
+        let udp = std::env::var("DISCOVERY_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(discovery::DEFAULT_PORT);
+        tokio::spawn(discovery::serve(udp, app.cfg.port, app.auth.enabled()));
+    }
 
     let server = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>());
     // WebSocket ของจอปลายทางเปิดค้างไว้ตลอด จึงไม่รอให้ปิดเอง: ได้สัญญาณหยุดแล้วบันทึกสถานะและออกทันที

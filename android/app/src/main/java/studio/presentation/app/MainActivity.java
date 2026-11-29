@@ -1,9 +1,13 @@
 package studio.presentation.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
+import android.graphics.Bitmap;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.View;
@@ -32,6 +36,8 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
+    /** หน้าที่เปิดอยู่ (ให้ Bridge ตรวจว่าเรียกจากหน้าเริ่มต้นของแอปเท่านั้น) */
+    volatile String currentUrl = START_URL;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -54,13 +60,20 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
         s.setAllowFileAccess(false);
-        s.setUserAgentString(s.getUserAgentString() + " PresentationStudioApp/2.0");
+        s.setUserAgentString(s.getUserAgentString() + " PresentationStudioApp/2.1");
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(web, true);
 
+        web.addJavascriptInterface(new Bridge(this, web), "PSApp");
+
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                currentUrl = url;
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
@@ -76,6 +89,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
+                currentUrl = url;
                 applyFullscreen(url);
             }
         });
@@ -102,6 +116,13 @@ public class MainActivity extends Activity {
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
         else web.loadUrl(START_URL);
+    }
+
+    /** Android 13+: ขออนุญาตแจ้งเตือน (แสดงว่าเซิร์ฟเวอร์กำลังทำงาน) */
+    void askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 7);
+        }
     }
 
     /** หน้าจอ output (LED / Stream) = เต็มจอ ซ่อนแถบระบบ, หน้าอื่นแสดงแถบตามปกติ */
