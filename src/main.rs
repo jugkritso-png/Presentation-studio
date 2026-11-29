@@ -315,6 +315,7 @@ const OUTPUT_HTML: &str = include_str!("../public/output.html");
 const LOGIN_HTML: &str = include_str!("../public/login.html");
 const PRESENTER_HTML: &str = include_str!("../public/presenter.html");
 const REMOTE_HTML: &str = include_str!("../public/remote.html");
+const LITE_HTML: &str = include_str!("../public/lite.html");
 const ASSETS: &[(&str, &str, &str)] = &[
     ("control.js", "text/javascript; charset=utf-8", include_str!("../public/control.js")),
     ("control.css", "text/css; charset=utf-8", include_str!("../public/control.css")),
@@ -324,6 +325,7 @@ const ASSETS: &[(&str, &str, &str)] = &[
     ("presenter.js", "text/javascript; charset=utf-8", include_str!("../public/presenter.js")),
     ("graphics.js", "text/javascript; charset=utf-8", include_str!("../public/graphics.js")),
     ("remote.js", "text/javascript; charset=utf-8", include_str!("../public/remote.js")),
+    ("lite.js", "text/javascript; charset=utf-8", include_str!("../public/lite.js")),
 ];
 
 fn html(body: &'static str) -> Response {
@@ -425,6 +427,14 @@ async fn control_page(State(app): State<Shared>, Query(q): Query<KeyQuery>, head
         return Redirect::to("/login").into_response();
     }
     html(CONTROL_HTML)
+}
+
+/// โหมด Lite: หน้าควบคุมแบบย่อ (สิทธิ์เดียวกับหน้าควบคุม)
+async fn lite_page(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers: HeaderMap) -> Response {
+    if app.access(&headers, &q) < Access::Admin {
+        return Redirect::to("/login").into_response();
+    }
+    html(LITE_HTML)
 }
 
 async fn output_page(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers: HeaderMap) -> Response {
@@ -1578,6 +1588,7 @@ async fn main() {
         .route("/output/{name}", get(output_page))
         .route("/presenter", get(presenter_page))
         .route("/remote", get(remote_page))
+        .route("/lite", get(lite_page))
         .route("/api/qr", get(api_qr))
         .route("/static/{file}", get(static_asset))
         .route("/media/{id}/{file}", get(media))

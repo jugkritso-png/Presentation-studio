@@ -910,6 +910,10 @@
       el('span', { class: c.ffmpeg ? '' : 'no' }, `วิดีโอ: ${c.ffmpeg ? '✔ ffmpeg' : '✘ ไม่พบ ffmpeg'}`));
   }).catch(() => {});
 
+  // โหมด Lite (เว็บเดโมเป็นไฟล์ lite.html)
+  if (window.PS_DEMO) $('#liteLink').href = 'lite.html';
+  try { localStorage.setItem('ps.mode', 'full'); } catch { /* ignore */ }
+
   // ให้ rundown.js ใช้ร่วม
   window.PSControl = {
     cmd, el, iconBtn, toast, setView,
