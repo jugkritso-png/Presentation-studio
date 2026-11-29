@@ -90,12 +90,63 @@
         <div class="seg panel-tabs" id="panelTabs" role="tablist" aria-label="มุมมองแผง">
           <button type="button" role="tab" data-tab="slides" aria-selected="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>สไลด์</button>
           <button type="button" role="tab" data-tab="rundown" aria-selected="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>Rundown</button>
+          <button type="button" role="tab" data-tab="graphics" aria-selected="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg>กราฟิก</button>
         </div>
         <h2 id="browseTitle" class="tab-slides">สไลด์</h2>
         <div class="hint tab-slides" id="thumbHint">คลิก = เตรียม (Preview) · ดับเบิลคลิก = ออกอากาศ</div>
       </div>
       <div class="pl-bar tab-slides" id="plBar" hidden></div>
       <div class="thumbs tab-slides" id="thumbs"><div class="placeholder">เลือกงานนำเสนอจากคลังทางซ้าย</div></div>
+      <div class="gfx-pane tab-graphics" id="gfxPane">
+        <section class="gfx-card wide">
+          <div class="gfx-head"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="14" width="13" height="6" rx="1"/><path d="M3 10h9"/></svg><h3>ชื่อผู้พูด (Lower third)</h3><span class="gfx-state" id="l3State">ซ่อนอยู่</span></div>
+          <div class="gfx-grid">
+            <label>ชื่อ<input id="l3Name" type="text" maxlength="120" placeholder="เช่น ธนา วงศ์สวัสดิ์" autocomplete="off"></label>
+            <label>ตำแหน่ง<input id="l3Title" type="text" maxlength="160" placeholder="เช่น ผู้อำนวยการฝ่ายผลิตภัณฑ์" autocomplete="off"></label>
+          </div>
+          <div class="gfx-people" id="l3PeopleRow" hidden><span class="gfx-sub">รายชื่อจาก Rundown</span><div id="l3People"></div></div>
+          <div class="gfx-actions">
+            <button type="button" class="btn primary" id="l3Toggle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>แสดงชื่อ</button>
+            <kbd title="คีย์ลัด">L</kbd>
+            <label class="inline">ซ่อนเอง
+              <select id="l3Auto">
+                <option value="0">ค้างไว้</option><option value="5">5 วินาที</option><option value="8">8 วินาที</option>
+                <option value="15">15 วินาที</option><option value="30">30 วินาที</option>
+              </select>
+            </label>
+          </div>
+          <p class="gfx-use" id="l3Use"></p>
+        </section>
+        <section class="gfx-card">
+          <div class="gfx-head"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="14" y="7" width="4" height="4" rx="1"/></svg><h3>โลโก้มุมจอ</h3></div>
+          <select id="logoPid" aria-label="ภาพโลโก้"></select>
+          <p class="gfx-sub" id="logoEmpty">อัปโหลดไฟล์ภาพ PNG (พื้นโปร่งใส) เข้าคลังก่อน แล้วเลือกที่นี่</p>
+          <div class="gfx-row"><span class="gfx-sub">ตำแหน่ง</span><div class="seg" id="logoPos"><button type="button" data-pos="tl" title="มุมซ้ายบน" aria-label="มุมซ้ายบน"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><rect x="6" y="6" width="4" height="4" rx="1" fill="currentColor"/></svg></button><button type="button" data-pos="tr" title="มุมขวาบน" aria-label="มุมขวาบน"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><rect x="14" y="6" width="4" height="4" rx="1" fill="currentColor"/></svg></button><button type="button" data-pos="bl" title="มุมซ้ายล่าง" aria-label="มุมซ้ายล่าง"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><rect x="6" y="14" width="4" height="4" rx="1" fill="currentColor"/></svg></button><button type="button" data-pos="br" title="มุมขวาล่าง" aria-label="มุมขวาล่าง"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><rect x="14" y="14" width="4" height="4" rx="1" fill="currentColor"/></svg></button></div></div>
+          <label class="gfx-range">ขนาด<input id="logoSize" type="range" min="3" max="30"><output id="logoSizeOut"></output></label>
+          <label class="gfx-range">ความทึบ<input id="logoOpacity" type="range" min="10" max="100" step="5"><output id="logoOpacityOut"></output></label>
+          <p class="gfx-use" id="logoUse"></p>
+        </section>
+        <section class="gfx-card">
+          <div class="gfx-head"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg><h3>นับถอยหลัง</h3></div>
+          <div class="gfx-grid">
+            <label>ถึงเวลา<input id="countTo" type="time"></label>
+            <label>ข้อความ<input id="countLabel" type="text" maxlength="80" placeholder="เริ่มงานใน"></label>
+          </div>
+          <div class="gfx-row"><span class="gfx-count" id="countPreview"></span><button type="button" class="btn small" id="countClear">ล้างเวลา</button></div>
+          <p class="gfx-use" id="countUse"></p>
+        </section>
+        <section class="gfx-card">
+          <div class="gfx-head"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/></svg><h3>ฉากหลัง</h3></div>
+          <div class="gfx-row"><select id="bgPid" aria-label="ภาพฉากหลัง"></select><input id="bgSlide" type="number" min="1" aria-label="หน้า" title="หน้า" hidden></div>
+          <p class="gfx-use" id="bgUse"></p>
+        </section>
+        <section class="gfx-card">
+          <div class="gfx-head"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M4 12h10M4 18h6M17 14l4 2.5-4 2.5z"/></svg><h3>Playlist วน</h3></div>
+          <select id="loopPid" aria-label="Playlist ที่วนเล่น"></select>
+          <p class="gfx-sub">ทุกจอที่ตั้งเป็น Playlist วนเล่นคลิปเดียวกันพร้อมกัน ไม่กระทบ Program</p>
+          <p class="gfx-use" id="loopUse"></p>
+        </section>
+      </div>
       <div class="rundown tab-rundown" id="rundownPane">
         <div class="rd-head">
           <input id="rdTitle" class="rd-show" maxlength="200" placeholder="ชื่องาน" aria-label="ชื่องาน">
@@ -184,7 +235,25 @@
       <b class="out-label"></b>
       <span class="out-clients"></span>
     </div>
-    <div class="out-mon"><img alt=""><div class="out-badge"></div></div>
+    <div class="out-mon"><img alt=""><div class="out-badge"></div><div class="out-gfxmarks"></div></div>
+    <div class="out-route">
+      <span class="route-ic" title="แหล่งภาพของจอนี้"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6M12 17v4"/></svg></span>
+      <div class="seg out-src" role="group" aria-label="แหล่งภาพของจอนี้">
+        <button type="button" data-src="pgm" title="ตาม Program"><span class="mini-pgm">PGM</span></button>
+        <button type="button" data-src="bg" title="ฉากหลัง"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/></svg><span class="lbl">ฉากหลัง</span></button>
+        <button type="button" data-src="loop" title="Playlist วน"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M4 12h10M4 18h6M17 14l4 2.5-4 2.5z"/></svg><span class="lbl">Playlist</span></button>
+        <button type="button" data-src="black" title="จอดำ"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="currentColor"/></svg><span class="lbl">ดำ</span></button>
+      </div>
+    </div>
+    <div class="out-route">
+      <span class="route-ic" title="กราฟิกซ้อน"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></span>
+      <div class="out-gfx" role="group" aria-label="กราฟิกซ้อนบนจอนี้">
+        <button type="button" class="ibtn" data-gfx="l3" title="ชื่อผู้พูด (Lower third)" aria-label="ชื่อผู้พูด" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="14" width="13" height="6" rx="1"/><path d="M3 10h9"/></svg></button>
+        <button type="button" class="ibtn" data-gfx="logo" title="โลโก้มุมจอ" aria-label="โลโก้มุมจอ" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="14" y="7" width="4" height="4" rx="1"/></svg></button>
+        <button type="button" class="ibtn" data-gfx="count" title="นับถอยหลัง" aria-label="นับถอยหลัง" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg></button>
+      </div>
+      <button type="button" class="link-btn" data-act="gfxTab" title="ตั้งค่ากราฟิก">ตั้งค่า</button>
+    </div>
     <div class="out-actions">
       <button class="btn" data-act="blackout" title="ดับจอนี้"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2" fill="currentColor"/><path d="M9 21h6M12 17v4"/></svg>Blackout</button>
       <button class="btn" data-act="freeze" title="ค้างภาพปัจจุบันไว้ แม้ Program จะเปลี่ยน"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M4.9 7l14.2 10M4.9 17L19.1 7"/></svg>Freeze</button>
@@ -244,5 +313,6 @@
 <script src="/static/media.js"></script>
 <script src="/static/control.js"></script>
 <script src="/static/rundown.js"></script>
+<script src="/static/graphics.js"></script>
 </body>
 </html>

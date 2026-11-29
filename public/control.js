@@ -70,9 +70,9 @@
         case 'welcome':
           if (!msg.authed) toLogin();
           break;
-        case 'library': library = new Map(msg.items.map((p) => [p.id, p])); renderLibrary(); renderThumbs(); renderMonitors(); renderOutputs(); renderMedia(); if (window.PSRundown) PSRundown.render(); break;
+        case 'library': library = new Map(msg.items.map((p) => [p.id, p])); renderLibrary(); renderThumbs(); renderMonitors(); renderOutputs(); renderMedia(); if (window.PSRundown) PSRundown.render(); if (window.PSGraphics) PSGraphics.render(); break;
         case 'time': PSMedia.onTime(msg); break;
-        case 'state': state = msg.state; renderAll(); if (window.PSRundown) PSRundown.render(); break;
+        case 'state': state = msg.state; renderAll(); if (window.PSRundown) PSRundown.render(); if (window.PSGraphics) PSGraphics.render(); break;
         case 'clients': clients = msg.clients; renderOutputs(); break;
         case 'error': toast(msg.error); break;
       }
@@ -633,12 +633,19 @@
       if (!act || !o) return;
       if (act === 'blackout' || act === 'freeze' || act === 'testPattern' || act === 'audio') patch({ [act]: !o[act] });
       if (act === 'identify') cmd('identify', { name });
+      if (act === 'gfxTab' && window.PSGraphics) PSGraphics.open();
       if (act === 'copy') {
         const url = $('.url', card).value;
         (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject())
           .then(() => toast('คัดลอกลิงก์แล้ว'), () => { $('.url', card).select(); document.execCommand('copy'); toast('คัดลอกลิงก์แล้ว'); });
       }
     });
+    $$('[data-src]', card).forEach((b) => b.addEventListener('click', () => patch({ source: b.dataset.src })));
+    $$('[data-gfx]', card).forEach((b) => b.addEventListener('click', () => {
+      const cur = new Set((state.outputs[name] || {}).gfx || []);
+      if (cur.has(b.dataset.gfx)) cur.delete(b.dataset.gfx); else cur.add(b.dataset.gfx);
+      patch({ gfx: [...cur] });
+    }));
     $$('[data-k]', card).forEach((input) => {
       const k = input.dataset.k;
       const evt = input.type === 'range' || input.type === 'color' ? 'input' : 'change';
@@ -674,11 +681,25 @@
     if (urlInput.value !== url) urlInput.value = url;
     $('[data-act=open]', card).href = url;
 
-    // มอนิเตอร์แสดงสิ่งที่ output นี้กำลังออกจริง
-    const ref = o.freeze ? o.frozen : state.program;
+    // มอนิเตอร์แสดงสิ่งที่ output นี้กำลังออกจริง (ตามแหล่งภาพที่เลือก)
+    const g = state.graphics || {};
+    const source = o.source || 'pgm';
+    const ref = source === 'bg' ? g.bg : source === 'loop' ? (g.loopPid ? { pid: g.loopPid, slide: 1 } : null)
+      : source === 'black' ? null : o.freeze ? o.frozen : state.program;
     const mon = $('.out-mon', card), img = $('img', mon);
     const src = refThumbUrl(ref);
-    if (src && !o.blackout && !(playlistBlack() && !o.freeze)) {
+    for (const b of $$('[data-src]', card)) b.setAttribute('aria-pressed', String(b.dataset.src === source));
+    const on = new Set(o.gfx || []);
+    for (const b of $$('[data-gfx]', card)) {
+      b.setAttribute('aria-pressed', String(on.has(b.dataset.gfx)));
+      b.classList.toggle('on', on.has(b.dataset.gfx));
+    }
+    const marks = [];
+    if (on.has('l3') && g.l3On) marks.push('ชื่อ');
+    if (on.has('logo') && g.logoPid) marks.push('โลโก้');
+    if (on.has('count') && g.countTo) marks.push(`นับถึง ${g.countTo}`);
+    $('.out-gfxmarks', mon).textContent = marks.join(' · ');
+    if (src && !o.blackout && !(source === 'pgm' && playlistBlack() && !o.freeze)) {
       if (img.getAttribute('src') !== src) img.src = src;
       mon.classList.add('has');
     } else mon.classList.remove('has');
@@ -686,7 +707,10 @@
     badge.className = 'out-badge';
     if (o.blackout) { badge.classList.add('on', 'black'); badge.textContent = 'BLACKOUT'; }
     else if (o.testPattern) { badge.classList.add('on', 'test'); badge.textContent = 'TEST'; }
-    else if (o.freeze) { badge.classList.add('on', 'freeze'); badge.textContent = 'FREEZE'; }
+    else if (o.freeze && source === 'pgm') { badge.classList.add('on', 'freeze'); badge.textContent = 'FREEZE'; }
+    else if (source === 'bg') { badge.classList.add('on', 'src'); badge.textContent = g.bg ? 'ฉากหลัง' : 'ยังไม่ได้เลือกฉากหลัง'; }
+    else if (source === 'loop') { badge.classList.add('on', 'src'); badge.textContent = g.loopPid ? 'PLAYLIST วน' : 'ยังไม่ได้เลือก Playlist'; }
+    else if (source === 'black') { badge.classList.add('on', 'src'); badge.textContent = 'จอดำ'; }
 
     $('[data-act=audio]', card).setAttribute('aria-checked', String(!!o.audio));
     for (const act of ['blackout', 'freeze', 'testPattern']) {
@@ -796,6 +820,7 @@
     else if (k === 'p' || k === 'P') cmd('media', { op: 'toggle' });
     else if ((k === 'g' || k === 'G') && window.PSRundown) PSRundown.go();
     else if ((k === 'h' || k === 'H') && window.PSRundown) PSRundown.hold();
+    else if ((k === 'l' || k === 'L') && window.PSGraphics) PSGraphics.toggleL3();
     else handled = false;
     if (handled) e.preventDefault();
   });
@@ -832,7 +857,7 @@
 
   // ให้ rundown.js ใช้ร่วม
   window.PSControl = {
-    cmd, el, iconBtn, toast,
+    cmd, el, iconBtn, toast, setView,
     state: () => state, library: () => library, browseId: () => browseId,
   };
 

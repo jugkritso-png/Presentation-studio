@@ -136,6 +136,64 @@ pub struct OutputSettings {
     /// จอนี้ส่งเสียงวิดีโอไหม
     pub audio: bool,
     pub volume: i64,
+    /// แหล่งภาพของจอนี้: pgm (ตาม Program) | bg (ฉากหลัง) | loop (Playlist วน) | black (จอดำ)
+    pub source: String,
+    /// กราฟิกที่ซ้อนบนจอนี้: l3 (ชื่อผู้พูด) | logo | count (นับถอยหลัง)
+    pub gfx: Vec<String>,
+}
+
+pub const OUTPUT_SOURCES: [&str; 4] = ["pgm", "bg", "loop", "black"];
+pub const GFX_KINDS: [&str; 3] = ["l3", "logo", "count"];
+
+/// กราฟิกซ้อนและแหล่งภาพที่ใช้ร่วมกันทุกจอ
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Graphics {
+    /// ชื่อผู้พูด (Lower third)
+    pub l3_name: String,
+    pub l3_title: String,
+    pub l3_on: bool,
+    /// เวลาที่แสดงชื่อ (ms) ใช้ซ่อนอัตโนมัติ
+    pub l3_since: i64,
+    /// ซ่อนเองหลังกี่วินาที (0 = ค้างไว้)
+    pub l3_auto: u32,
+    /// โลโก้: รายการภาพในคลัง
+    pub logo_pid: Option<String>,
+    pub logo_opacity: u32,
+    /// tl | tr | bl | br
+    pub logo_pos: String,
+    /// ความสูงเป็น % ของจอ
+    pub logo_size: u32,
+    /// นับถอยหลังถึงเวลา "HH:MM"
+    pub count_to: String,
+    pub count_label: String,
+    /// ฉากหลัง (สำหรับจอที่ตั้งแหล่งภาพเป็น bg)
+    pub bg: Option<SlideRef>,
+    /// Playlist ที่วนบนจอที่ตั้งแหล่งภาพเป็น loop
+    pub loop_pid: Option<String>,
+    /// จุดเริ่มนับรอบของ Playlist วน (ทุกจอเล่นตรงกัน)
+    pub loop_since: i64,
+}
+
+impl Default for Graphics {
+    fn default() -> Self {
+        Self {
+            l3_name: String::new(),
+            l3_title: String::new(),
+            l3_on: false,
+            l3_since: 0,
+            l3_auto: 8,
+            logo_pid: None,
+            logo_opacity: 90,
+            logo_pos: "tr".into(),
+            logo_size: 10,
+            count_to: String::new(),
+            count_label: "เริ่มงานใน".into(),
+            bg: None,
+            loop_pid: None,
+            loop_since: 0,
+        }
+    }
 }
 
 impl Default for OutputSettings {
@@ -160,6 +218,8 @@ impl Default for OutputSettings {
             test_pattern: false,
             audio: false,
             volume: 100,
+            source: "pgm".into(),
+            gfx: Vec::new(),
         }
     }
 }
@@ -230,6 +290,8 @@ pub struct StudioState {
     pub rundown: Rundown,
     /// ข้อความจากผู้ควบคุมถึงผู้พูด (ว่าง = ไม่มี)
     pub message: String,
+    /// กราฟิกซ้อนและแหล่งภาพเสริม
+    pub graphics: Graphics,
 }
 
 /// หนึ่งช่วงในลำดับรายการ (Rundown)
@@ -285,7 +347,7 @@ impl Default for StudioState {
         for n in ["led", "stream"] {
             outputs.insert(n.to_string(), OutputSettings::for_name(n));
         }
-        Self { program: None, preview: None, outputs, media: None, settings: Settings::default(), playlist: None, rundown: Rundown::default(), message: String::new() }
+        Self { program: None, preview: None, outputs, media: None, settings: Settings::default(), playlist: None, rundown: Rundown::default(), message: String::new(), graphics: Graphics::default() }
     }
 }
 
@@ -396,6 +458,19 @@ impl Studio {
                 changed = true;
             }
         }
+        let g = &mut self.state.graphics;
+        if g.logo_pid.as_deref() == Some(pid) {
+            g.logo_pid = None;
+            changed = true;
+        }
+        if g.loop_pid.as_deref() == Some(pid) {
+            g.loop_pid = None;
+            changed = true;
+        }
+        if g.bg.as_ref().is_some_and(|r| r.pid == pid) {
+            g.bg = None;
+            changed = true;
+        }
         changed
     }
 
@@ -484,8 +559,17 @@ impl Studio {
         }
     }
 
-    /// เรียกทุก ~100 ms: จัดการตอนคลิปใน Playlist เล่นจบ คืน true ถ้าสถานะเปลี่ยน
+    /// เรียกทุก ~100 ms: ซ่อนชื่อผู้พูดเมื่อครบเวลา และจัดการตอนคลิปใน Playlist เล่นจบ คืน true ถ้าสถานะเปลี่ยน
     pub fn tick(&mut self, now: i64) -> bool {
+        let g = &mut self.state.graphics;
+        let hid = g.l3_on && g.l3_auto > 0 && now - g.l3_since >= g.l3_auto as i64 * 1000;
+        if hid {
+            g.l3_on = false;
+        }
+        self.tick_playlist(now) || hid
+    }
+
+    fn tick_playlist(&mut self, now: i64) -> bool {
         let Some(r) = self.state.program.clone() else { return false };
         let Some(def) = self.playlist_def(&r.pid).cloned() else { return false };
         let Some(run) = self.state.playlist.clone() else { return false };
@@ -548,6 +632,58 @@ impl Studio {
         }
         self.sync_media(now);
         self.sync_playlist(prev, now);
+    }
+
+    fn graphics_update(&mut self, msg: &Value, now: i64) -> bool {
+        let text = |k: &str, n: usize| msg.get(k).and_then(Value::as_str).map(|s| s.trim().chars().take(n).collect::<String>());
+        let uint = |k: &str, lo: u32, hi: u32| msg.get(k).and_then(Value::as_f64).filter(|f| f.is_finite()).map(|f| (f.round().max(0.0) as u32).clamp(lo, hi));
+        // null = ล้าง, สตริง = id ในคลัง
+        let pid_of = |k: &str, lib: &HashMap<String, Meta>| -> Option<Option<String>> {
+            let v = msg.get(k)?;
+            if v.is_null() || v.as_str() == Some("") {
+                return Some(None);
+            }
+            v.as_str().filter(|p| lib.get(*p).is_some_and(|m| m.is_ready())).map(|p| Some(p.to_string()))
+        };
+        let logo = pid_of("logoPid", &self.library);
+        let loop_pid = pid_of("loopPid", &self.library).filter(|p| p.as_ref().is_none_or(|p| self.library.get(p).is_some_and(|m| m.playlist.is_some())));
+        let bg = match msg.get("bg") {
+            Some(Value::Null) => Some(None),
+            Some(v) => v
+                .get("pid")
+                .and_then(Value::as_str)
+                .and_then(|pid| self.clamp_ref(pid, v.get("slide").and_then(Value::as_i64).unwrap_or(1)))
+                .map(Some),
+            None => None,
+        };
+        let g = &mut self.state.graphics;
+        let before = g.clone();
+        if let Some(s) = text("l3Name", 120) { g.l3_name = s; }
+        if let Some(s) = text("l3Title", 160) { g.l3_title = s; }
+        if let Some(n) = uint("l3Auto", 0, 600) { g.l3_auto = n; }
+        if let Some(n) = uint("logoOpacity", 10, 100) { g.logo_opacity = n; }
+        if let Some(n) = uint("logoSize", 3, 40) { g.logo_size = n; }
+        if let Some(s) = msg.get("logoPos").and_then(Value::as_str).filter(|s| matches!(*s, "tl" | "tr" | "bl" | "br")) {
+            g.logo_pos = s.into();
+        }
+        if let Some(t) = text("countTo", 5) {
+            let ok = t.is_empty()
+                || (t.len() == 5 && t.as_bytes()[2] == b':' && t[..2].parse::<u8>().is_ok_and(|h| h < 24) && t[3..].parse::<u8>().is_ok_and(|m| m < 60));
+            if ok { g.count_to = t; }
+        }
+        if let Some(s) = text("countLabel", 80) { g.count_label = s; }
+        if let Some(p) = logo { g.logo_pid = p; }
+        if let Some(r) = bg { g.bg = r; }
+        if let Some(p) = loop_pid {
+            if p != g.loop_pid {
+                g.loop_since = now;
+            }
+            g.loop_pid = p;
+        }
+        if g.l3_on && g.l3_name.is_empty() && g.l3_title.is_empty() {
+            g.l3_on = false;
+        }
+        *g != before
     }
 
     fn rundown_update(&mut self, msg: &Value) -> bool {
@@ -904,6 +1040,23 @@ impl Studio {
                     None => rd.held_at = Some(now),
                 }
             }
+            "graphics" => {
+                if !self.graphics_update(msg, now) {
+                    return CmdOutcome::Nothing;
+                }
+            }
+            "lowerThird" => {
+                // show: true/false หรือไม่ระบุ = สลับ
+                let g = &mut self.state.graphics;
+                let show = msg.get("show").and_then(Value::as_bool).unwrap_or(!g.l3_on);
+                if show && g.l3_name.is_empty() && g.l3_title.is_empty() {
+                    return CmdOutcome::Nothing;
+                }
+                g.l3_on = show;
+                if show {
+                    g.l3_since = now;
+                }
+            }
             "presenterMessage" => {
                 let text: String = msg.get("text").and_then(Value::as_str).unwrap_or("").trim().chars().take(300).collect();
                 if text == self.state.message {
@@ -987,6 +1140,20 @@ impl Studio {
                 "audio" => o.audio = truthy(v),
                 "blackout" => o.blackout = truthy(v),
                 "testPattern" => o.test_pattern = truthy(v),
+                "source" => {
+                    if let Some(s) = v.as_str().filter(|s| OUTPUT_SOURCES.contains(s)) {
+                        o.source = s.into();
+                    }
+                }
+                "gfx" => {
+                    if let Some(arr) = v.as_array() {
+                        o.gfx = GFX_KINDS
+                            .iter()
+                            .filter(|k| arr.iter().any(|x| x.as_str() == Some(**k)))
+                            .map(|k| k.to_string())
+                            .collect();
+                    }
+                }
                 "freeze" => {
                     o.freeze = truthy(v);
                     o.frozen = if o.freeze { program.clone() } else { None };
@@ -1071,6 +1238,37 @@ mod tests {
         s.library.insert("pl".into(), pl);
         s.handle_command(&json!({"action":"playlistUpdate","pid":"pl","items":[{"pid":"c1"},{"pid":"c2"},{"pid":"c3"},{"pid":"pl"},{"pid":"nope"}],"endMode":end_mode,"afterEnd":"return"}), 0);
         s
+    }
+
+    #[test]
+    fn graphics_and_output_sources() {
+        let mut s = studio_with(5);
+        s.handle_command(&json!({"action":"output","name":"lobby","patch":{"source":"bg","gfx":["count","l3","nope","l3"]}}), 0);
+        let o = &s.state.outputs["lobby"];
+        assert_eq!(o.source, "bg");
+        assert_eq!(o.gfx, vec!["l3".to_string(), "count".to_string()]);
+        s.handle_command(&json!({"action":"output","name":"lobby","patch":{"source":"weird"}}), 0);
+        assert_eq!(s.state.outputs["lobby"].source, "bg");
+
+        // ชื่อว่าง แสดงไม่ได้
+        assert!(matches!(s.handle_command(&json!({"action":"lowerThird","show":true}), 0), CmdOutcome::Nothing));
+        s.handle_command(&json!({"action":"graphics","l3Name":" ธนา ","l3Title":"ผู้อำนวยการ","l3Auto":8,"countTo":"13:00","bg":{"pid":"p1","slide":99},"logoPid":"nope"}), 0);
+        let g = &s.state.graphics;
+        assert_eq!(g.l3_name, "ธนา");
+        assert_eq!(g.count_to, "13:00");
+        assert_eq!(g.bg, Some(SlideRef { pid: "p1".into(), slide: 5 }), "หน้าเกินถูกจำกัด");
+        assert_eq!(g.logo_pid, None, "id ที่ไม่มีในคลังไม่ถูกใช้");
+        s.handle_command(&json!({"action":"graphics","countTo":"99:99"}), 0);
+        assert_eq!(s.state.graphics.count_to, "13:00");
+
+        s.handle_command(&json!({"action":"lowerThird"}), 1_000);
+        assert!(s.state.graphics.l3_on);
+        assert!(!s.tick(8_000));
+        assert!(s.tick(9_000), "ซ่อนเองหลัง 8 วินาที");
+        assert!(!s.state.graphics.l3_on);
+
+        assert!(s.forget("p1"));
+        assert_eq!(s.state.graphics.bg, None);
     }
 
     #[test]

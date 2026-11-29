@@ -97,7 +97,7 @@ window.PSRundown = (() => {
 
   // ---------- แท็บ สไลด์ / Rundown ----------
   let tab = 'slides';
-  try { tab = localStorage.getItem('ps.tab') === 'rundown' ? 'rundown' : 'slides'; } catch { /* ignore */ }
+  try { const t = localStorage.getItem('ps.tab'); if (t === 'rundown' || t === 'graphics') tab = t; } catch { /* ignore */ }
   function setTab(t) {
     tab = t;
     try { localStorage.setItem('ps.tab', t); } catch { /* ignore */ }
@@ -105,6 +105,7 @@ window.PSRundown = (() => {
     const panel = $('.slides-panel');
     panel.dataset.tab = t;
     render();
+    if (t === 'graphics' && window.PSGraphics) PSGraphics.render();
   }
   document.querySelectorAll('#panelTabs button').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
 
@@ -302,5 +303,5 @@ window.PSRundown = (() => {
   setInterval(tick, 250);
   setTab(tab);
 
-  return { render, go: () => go(), hold };
+  return { render, go: () => go(), hold, setTab };
 })();
