@@ -45,9 +45,16 @@ pub struct Converter {
     pub ffmpeg: Option<PathBuf>,
     pub ffprobe: Option<PathBuf>,
     pub ytdlp: Option<PathBuf>,
+    /// ตัวช่วยแปลงไฟล์ของระบบ (แอป Android: PDF → ภาพด้วย PdfRenderer, ภาพปก/ความยาววิดีโอ)
+    /// ใช้แทน pdftoppm / ffmpeg เมื่อไม่มี — กำหนดด้วย `PS_HELPER=http://127.0.0.1:<port>`
+    pub helper: Option<String>,
+    http: reqwest::Client,
     /// LibreOffice ทำงานพร้อมกันหลาย instance ไม่ได้ดี จึงแปลงทีละไฟล์
     office_lock: Mutex<()>,
 }
+
+/// ข้อความเมื่อเปิดไฟล์ PowerPoint บนเครื่องที่ไม่มี LibreOffice แต่มีตัวช่วย (Android)
+const NEED_PDF: &str = "เครื่องนี้เปิด PowerPoint ตรง ๆ ไม่ได้ — ส่งออกเป็น PDF ก่อน (PowerPoint: ไฟล์ › ส่งออก › PDF) แล้วอัปโหลดไฟล์ PDF";
 
 impl Converter {
     pub fn detect() -> Self {
@@ -66,7 +73,43 @@ impl Converter {
         let ffmpeg = std::env::var_os("FFMPEG_PATH").map(PathBuf::from).or_else(|| find_binary(&["ffmpeg"], &[]));
         let ffprobe = std::env::var_os("FFPROBE_PATH").map(PathBuf::from).or_else(|| find_binary(&["ffprobe"], &[]));
         let ytdlp = std::env::var_os("YTDLP_PATH").map(PathBuf::from).or_else(|| find_binary(&["yt-dlp"], &[]));
-        Self { soffice, pdftoppm, ffmpeg, ffprobe, ytdlp, office_lock: Mutex::new(()) }
+        let helper = std::env::var("PS_HELPER")
+            .ok()
+            .map(|u| u.trim_end_matches('/').to_string())
+            .filter(|u| u.starts_with("http://127.0.0.1:") || u.starts_with("http://localhost:"));
+        let http = reqwest::Client::builder().no_proxy().build().unwrap_or_default();
+        Self { soffice, pdftoppm, ffmpeg, ffprobe, ytdlp, helper, http, office_lock: Mutex::new(()) }
+    }
+
+    /// เรียกตัวช่วยของระบบ (เฉพาะ localhost) คืนผลเป็น JSON
+    async fn helper_call(&self, op: &str, body: serde_json::Value, limit: Duration) -> Result<serde_json::Value, String> {
+        let base = self.helper.as_ref().ok_or("ไม่มีตัวช่วยแปลงไฟล์")?;
+        let res = self
+            .http
+            .post(format!("{base}/{op}"))
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_string())
+            .timeout(limit)
+            .send()
+            .await
+            .map_err(|e| format!("ตัวช่วยแปลงไฟล์ไม่ตอบ: {e}"))?;
+        let ok = res.status().is_success();
+        let bytes = res.bytes().await.map_err(|e| format!("ตัวช่วยแปลงไฟล์ตอบไม่ครบ: {e}"))?;
+        let v: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| format!("ตัวช่วยแปลงไฟล์ตอบผิดรูปแบบ: {e}"))?;
+        if !ok {
+            return Err(v.get("error").and_then(|e| e.as_str()).unwrap_or("ตัวช่วยแปลงไฟล์ทำงานไม่สำเร็จ").to_string());
+        }
+        Ok(v)
+    }
+
+    /// แปลง PDF ได้ไหม (pdftoppm หรือ ตัวช่วยของระบบ)
+    pub fn can_pdf(&self) -> bool {
+        self.pdftoppm.is_some() || self.helper.is_some()
+    }
+
+    /// เปิดไฟล์วิดีโอได้ไหม (ffmpeg หรือ ตัวช่วยของระบบ: เฉพาะ mp4/webm)
+    pub fn can_video(&self) -> bool {
+        self.ffmpeg.is_some() || self.helper.is_some()
     }
 
     pub async fn convert(&self, input: &Path, work_dir: &Path, width: u32) -> Result<ConvertResult, String> {
@@ -167,7 +210,9 @@ impl Converter {
 
     /// ไฟล์วิดีโอเดี่ยว: 1 สไลด์ = วิดีโอเต็มจอ, ภาพปกจากเฟรมแรก ๆ
     async fn standalone_video(&self, input: &Path, slides: &Path, width: u32) -> Result<ConvertResult, String> {
-        let ffmpeg = self.ffmpeg.as_ref().ok_or("ไฟล์วิดีโอต้องใช้ ffmpeg — ติดตั้ง ffmpeg หรือกำหนด FFMPEG_PATH")?;
+        if self.ffmpeg.is_none() && self.helper.is_none() {
+            return Err("ไฟล์วิดีโอต้องใช้ ffmpeg — ติดตั้ง ffmpeg หรือกำหนด FFMPEG_PATH".into());
+        }
         let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("bin").to_ascii_lowercase();
         let raw = slides.join(format!("raw-video-1.{ext}"));
         tokio::fs::copy(input, &raw).await.map_err(|e| e.to_string())?;
@@ -176,11 +221,16 @@ impl Converter {
         let video = slides.join(&file);
         // ภาพปก: เฟรมที่ 0.5 วินาที (คลิปสั้นมากใช้เฟรมแรก)
         let seek = if duration.unwrap_or(1.0) > 1.0 { "0.5" } else { "0" };
-        for (out, w) in [("slide-1.png", width), ("thumb-1.jpg", 400)] {
-            let mut cmd = Command::new(ffmpeg);
-            cmd.args(["-y", "-v", "error", "-ss", seek, "-i"]).arg(&video)
-                .args(["-frames:v", "1", "-vf", &format!("scale={w}:-2")]).arg(slides.join(out));
-            run(cmd, Duration::from_secs(120)).await?;
+        if let Some(ffmpeg) = self.ffmpeg.as_ref() {
+            for (out, w) in [("slide-1.png", width), ("thumb-1.jpg", 400)] {
+                let mut cmd = Command::new(ffmpeg);
+                cmd.args(["-y", "-v", "error", "-ss", seek, "-i"]).arg(&video)
+                    .args(["-frames:v", "1", "-vf", &format!("scale={w}:-2")]).arg(slides.join(out));
+                run(cmd, Duration::from_secs(120)).await?;
+            }
+        } else {
+            let body = serde_json::json!({ "input": video, "out": slides, "width": width, "thumbWidth": 400, "at": seek.parse::<f64>().unwrap_or(0.0) });
+            self.helper_call("poster", body, Duration::from_secs(120)).await?;
         }
         let (w, h) = png_size(&slides.join("slide-1.png")).await.unwrap_or((0, 0));
         let name = input.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
@@ -204,7 +254,11 @@ impl Converter {
             tokio::fs::rename(raw, slides.join(&file)).await.map_err(|e| e.to_string())?;
             file
         } else {
-            let ffmpeg = self.ffmpeg.as_ref().ok_or(format!(".{ext} เล่นในเบราว์เซอร์ไม่ได้ — ติดตั้ง ffmpeg เพื่อแปลงอัตโนมัติ"))?;
+            let ffmpeg = self.ffmpeg.as_ref().ok_or(if self.helper.is_some() {
+                format!(".{ext} เล่นไม่ได้บนเครื่องนี้ — แปลงเป็น .mp4 ก่อนแล้วอัปโหลดใหม่")
+            } else {
+                format!(".{ext} เล่นในเบราว์เซอร์ไม่ได้ — ติดตั้ง ffmpeg เพื่อแปลงอัตโนมัติ")
+            })?;
             let file = format!("video-{n}.mp4");
             let mut cmd = Command::new(ffmpeg);
             cmd.args(["-y", "-v", "error", "-i"]).arg(raw).args([
@@ -221,7 +275,11 @@ impl Converter {
     }
 
     async fn probe_duration(&self, path: &Path) -> Option<f64> {
-        let ffprobe = self.ffprobe.as_ref()?;
+        let Some(ffprobe) = self.ffprobe.as_ref() else {
+            // ไม่มี ffprobe: ถามตัวช่วยของระบบ (Android: MediaMetadataRetriever)
+            let v = self.helper_call("probe", serde_json::json!({ "input": path }), Duration::from_secs(30)).await.ok()?;
+            return v.get("duration").and_then(|d| d.as_f64()).filter(|d| d.is_finite() && *d > 0.0);
+        };
         let out = Command::new(ffprobe)
             .args(["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1"])
             .arg(path)
@@ -233,10 +291,11 @@ impl Converter {
     }
 
     async fn office_to_pdf(&self, input: &Path, out_dir: &Path) -> Result<PathBuf, String> {
-        let soffice = self
-            .soffice
-            .as_ref()
-            .ok_or("ไม่พบ LibreOffice (soffice) — ติดตั้ง LibreOffice หรือกำหนด SOFFICE_PATH")?;
+        let soffice = self.soffice.as_ref().ok_or(if self.helper.is_some() {
+            NEED_PDF
+        } else {
+            "ไม่พบ LibreOffice (soffice) — ติดตั้ง LibreOffice หรือกำหนด SOFFICE_PATH"
+        })?;
         let profile = std::env::temp_dir().join(format!("ps-lo-profile-{}", std::process::id()));
         let profile_url = format!("file:///{}", profile.to_string_lossy().replace('\\', "/").trim_start_matches('/'));
         let mut cmd = Command::new(soffice);
@@ -254,10 +313,19 @@ impl Converter {
     }
 
     async fn pdf_to_images(&self, pdf: &Path, slides: &Path, width: u32, thumb_width: u32) -> Result<u32, String> {
-        let pdftoppm = self
-            .pdftoppm
-            .as_ref()
-            .ok_or("ไม่พบ pdftoppm — ติดตั้ง poppler-utils หรือกำหนด PDFTOPPM_PATH")?;
+        let Some(pdftoppm) = self.pdftoppm.as_ref() else {
+            if self.helper.is_none() {
+                return Err("ไม่พบ pdftoppm — ติดตั้ง poppler-utils หรือกำหนด PDFTOPPM_PATH".into());
+            }
+            // ตัวช่วยของระบบเขียน slide-N.png และ thumb-N.jpg ให้เอง
+            let body = serde_json::json!({ "input": pdf, "out": slides, "width": width, "thumbWidth": thumb_width });
+            let v = self.helper_call("pdf", body, Duration::from_secs(1200)).await?;
+            let pages = v.get("pages").and_then(|p| p.as_u64()).unwrap_or(0) as u32;
+            if pages == 0 || !slides.join("slide-1.png").exists() {
+                return Err("แปลง PDF ไม่สำเร็จ".into());
+            }
+            return Ok(pages);
+        };
 
         // ภาพเต็มกับภาพย่อทำพร้อมกัน
         let mut full = Command::new(pdftoppm);
