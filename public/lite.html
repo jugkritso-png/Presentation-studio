@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#090b0f">
+<title>Studio Lite</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+  :root {
+    --bg: #090b0f; --panel: #11141a; --panel-2: #171b23; --panel-3: #1e232d; --well: #07090c;
+    --line: #242a35; --line-2: #2f3644; --line-strong: #4a5366;
+    --text: #e7eaf0; --muted: #8b94a7; --dim: #7d8699;
+    --accent: #2f6fe8; --accent-line: #4f86f0; --accent-text: #7fa6ff; --accent-soft: #1b2a4a;
+    --pgm: #ef4444; --pgm-fill: #dc2626; --pv: #22c55e; --pv-fill: #15803d;
+    --warn: #f5a524; --on-warn: #0b0d12;
+    --sans: "Inter", "IBM Plex Sans Thai", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/22px var(--sans); }
+  body { display: flex; flex-direction: column; }
+  button { font-family: inherit; cursor: pointer; }
+  button:focus-visible, a:focus-visible, input:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-line); }
+  [hidden] { display: none !important; }
+  .mono { font-family: var(--mono); }
+
+  /* แถบบน */
+  .top { height: 56px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 24px; border-bottom: 1px solid var(--line); min-width: 0; }
+  .logo { flex: none; width: 24px; height: 24px; border-radius: 6px; background: var(--pgm); display: grid; place-items: center; }
+  .logo::after { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--bg); }
+  .brand { font-size: 15px; line-height: 20px; font-weight: 700; white-space: nowrap; }
+  .show { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); }
+  .grow { flex: 1; }
+  .chips { display: flex; gap: 8px; min-width: 0; overflow: hidden; }
+  .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; background: var(--panel); color: var(--text); font-size: 12px; line-height: 16px; text-decoration: none; white-space: nowrap; }
+  .chip:hover { background: var(--panel-2); }
+  .chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
+  .chip.on i { background: var(--pv); }
+  .chip.off { color: var(--dim); }
+  .chip.black { background: var(--warn); color: var(--on-warn); }
+  .chip.black i { background: var(--on-warn); }
+  .sep { flex: none; width: 1px; height: 20px; background: var(--line); }
+  .clock { flex: none; font: 700 13px/18px var(--mono); color: var(--muted); }
+  .conn-off .clock::after { content: " · ขาดการเชื่อมต่อ"; color: var(--pgm); font-family: var(--sans); font-weight: 600; }
+  .full { flex: none; height: 32px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line-2); background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+  .full:hover { color: var(--text); border-color: var(--line-strong); }
+
+  /* โครง 3 คอลัมน์ */
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 220px minmax(0, 1fr) 320px; }
+  .files { display: flex; flex-direction: column; gap: 2px; padding: 20px 12px; border-right: 1px solid var(--line); min-height: 0; overflow: auto; }
+  .files .lb { padding: 0 8px 8px; font-size: 12px; line-height: 16px; color: var(--dim); }
+  .file { flex: none; height: 40px; padding: 0 10px; border-radius: 6px; border: 0; background: transparent; color: var(--muted); display: flex; align-items: center; gap: 10px; font-size: 13px; line-height: 18px; font-weight: 600; text-align: left; }
+  .file:hover { background: var(--panel-2); color: var(--text); }
+  .file[aria-current="true"] { background: var(--panel-3); color: var(--text); }
+  .file .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+  .file.onair .dot { background: var(--pgm); }
+  .file .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file .mt { flex: none; font-size: 12px; font-weight: 500; color: var(--dim); }
+  .add { flex: none; margin-top: auto; height: 36px; border-radius: 6px; border: 1px dashed var(--line-2); background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px; }
+  .add:hover { color: var(--text); border-color: var(--line-strong); }
+
+  .stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 20px; padding: 24px 32px; overflow: auto; }
+  .screenbox { position: relative; flex: 1; min-height: 180px; }
+  .screen { position: absolute; border-radius: 8px; overflow: hidden; background: #000; box-shadow: 0 0 0 2px var(--line-2); }
+  .screen.live { box-shadow: 0 0 0 2px var(--pgm), 0 0 28px rgba(239, 68, 68, .35); }
+  .screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .screen.dark img { opacity: .12; }
+  .screen .msg { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; color: var(--dim); font-size: 16px; text-align: center; white-space: pre-line; }
+  .tag { position: absolute; left: 14px; top: 14px; padding: 1px 8px; border-radius: 4px; background: var(--pgm-fill); color: #fff; font: 700 11px/16px var(--mono); letter-spacing: .06em; }
+  .tag.black { background: var(--warn); color: var(--on-warn); }
+  .counter { position: absolute; right: 14px; bottom: 14px; padding: 1px 8px; border-radius: 4px; background: rgba(0, 0, 0, .7); color: #fff; font: 700 12px/18px var(--mono); }
+  .vchip { position: absolute; left: 14px; bottom: 14px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 6px; border: 0; border-radius: 6px; background: rgba(0, 0, 0, .75); color: #fff; font-size: 12px; font-weight: 600; }
+  .vchip b { font-family: var(--mono); }
+
+  .transport { flex: none; display: flex; align-items: center; justify-content: center; gap: 12px; }
+  .transport button { height: 64px; border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 10px; font-weight: 600; }
+  #prev { width: 64px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); }
+  #next { padding: 0 48px; border: 0; background: var(--accent); color: #fff; font-size: 17px; font-weight: 700; }
+  #next:hover { background: #3a7af0; }
+  #black { padding: 0 20px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); font-size: 14px; }
+  #black[aria-pressed="true"] { border-color: var(--warn); background: var(--warn); color: var(--on-warn); }
+  .transport button:active { transform: translateY(1px); }
+
+  .strip { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, calc((100% - 48px) / 5)); gap: 12px; overflow-x: auto; padding: 4px 4px 8px; scroll-snap-type: x proximity; }
+  .th { position: relative; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: 4px; background: #000; overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); scroll-snap-align: start; }
+  .th img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+  .th .nm { position: absolute; inset: 0; display: grid; place-items: center; padding: 6px; color: var(--muted); font-size: 12px; }
+  .th .n { position: absolute; left: 6px; bottom: 6px; padding: 0 5px; border-radius: 3px; background: rgba(0, 0, 0, .7); color: #fff; font: 700 11px/16px var(--mono); }
+  .th.pgm { box-shadow: 0 0 0 2px var(--pgm); }
+  .th.pgm .n { background: var(--pgm-fill); }
+  .th.nxt { box-shadow: 0 0 0 2px var(--pv); }
+  .th.nxt .n { background: var(--pv-fill); }
+  .th:hover:not(.pgm) { box-shadow: inset 0 0 0 1px var(--line-strong); }
+
+  .side { min-height: 0; display: flex; flex-direction: column; gap: 16px; padding: 24px 24px 24px 0; }
+  .next { display: flex; flex-direction: column; gap: 8px; }
+  .next .lb { font-size: 12px; line-height: 16px; color: var(--pv); font-weight: 600; }
+  .next .box { position: relative; aspect-ratio: 16 / 9; border-radius: 6px; background: #000; box-shadow: 0 0 0 2px var(--pv); overflow: hidden; }
+  .next .box img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .next .box .msg { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); font-size: 13px; }
+  .next .cap { font-size: 13px; line-height: 18px; color: var(--muted); }
+  .notes { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: 8px; background: var(--panel); }
+  .notes .lb { font-size: 12px; line-height: 16px; color: var(--muted); }
+  .notes .tx { flex: 1; min-height: 0; overflow: auto; font-size: 15px; line-height: 24px; white-space: pre-line; overflow-wrap: anywhere; }
+  .notes .tx.none { color: var(--dim); font-size: 13px; }
+  .keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; line-height: 16px; color: var(--dim); }
+  kbd { padding: 0 6px; border-radius: 4px; border: 1px solid var(--line-2); font: 700 11px/18px var(--mono); color: var(--text); }
+
+  /* ยังไม่มีไฟล์ */
+  .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 40px; padding: 32px 16px; }
+  .drop { width: min(720px, 100%); aspect-ratio: 16 / 9; border-radius: 12px; border: 1.5px dashed var(--line-2); background: var(--panel); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 16px; text-align: center; }
+  body.dragging .drop, body.dragging .files { border-color: var(--accent-line); background: var(--accent-soft); }
+  .drop h1 { margin: 0; font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -0.01em; }
+  .drop p { margin: 0; color: var(--muted); }
+  .drop .btns { display: flex; gap: 8px; margin-top: 8px; }
+  .btn { height: 44px; padding: 0 20px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+  .btn.primary { border: 0; background: var(--accent); color: #fff; }
+  .steps { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; width: min(720px, 100%); }
+  .steps li { display: flex; gap: 12px; align-items: flex-start; }
+  .steps .no { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); font: 700 12px/24px var(--mono); text-align: center; }
+  .steps b { display: block; font-size: 13px; line-height: 18px; }
+  .steps small { display: block; font-size: 12px; line-height: 16px; color: var(--muted); }
+
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 10px 16px; border-radius: 8px; background: var(--panel-3); color: var(--text); box-shadow: 0 12px 32px rgba(0, 0, 0, .55); opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
+  .toast.on { opacity: 1; }
+  .call { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 12px; width: min(520px, calc(100vw - 24px)); padding: 12px 12px 12px 16px; border-radius: 10px; background: var(--warn); color: var(--on-warn); box-shadow: 0 12px 32px rgba(0, 0, 0, .5); }
+  .call div { flex: 1; }
+  .call b { display: block; font-size: 16px; }
+  .call small { font-size: 12px; opacity: .8; }
+  .call button { height: 36px; padding: 0 12px; border: 0; border-radius: 6px; background: var(--on-warn); color: var(--warn); font-weight: 600; }
+
+  /* แท็บเล็ต */
+  @media (max-width: 1200px) {
+    .body { grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: auto auto; }
+    .side { grid-column: 2; flex-direction: row; padding: 0 32px 24px; }
+    .next { width: 280px; flex: none; }
+    .notes { min-height: 160px; }
+    .keys { display: none; }
+  }
+  /* มือถือ */
+  @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+    html, body { height: auto; min-height: 100%; }
+    .top { padding: max(8px, env(safe-area-inset-top)) 16px 8px; height: auto; min-height: 56px; }
+    .show, .top .chips, .top .sep { display: none; }
+    .full .lbl { display: none; }
+    .body { display: flex; flex-direction: column; }
+    .files { order: 3; flex-direction: row; overflow-x: auto; padding: 0 16px 8px; border: 0; gap: 6px; }
+    .files .lb, .add { display: none; }
+    .file { height: 36px; border-radius: 999px; background: var(--panel); }
+    .file .mt { display: none; }
+    .stage { display: contents; }
+    .screenbox { order: 1; flex: none; aspect-ratio: 16 / 9; min-height: 0; margin: 16px 16px 0; }
+    .strip { order: 4; padding: 4px 16px 8px; grid-auto-columns: 112px; }
+    .transport { order: 6; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; padding: 0 16px; }
+    .transport button { height: 88px; }
+    #prev, #next { width: auto; padding: 0; flex-direction: column; gap: 4px; }
+    #next { flex-direction: column-reverse; }
+    #black { grid-column: 1 / -1; height: 44px; justify-content: center; }
+    .side { order: 5; display: flex; flex-direction: column; padding: 8px 16px; }
+    .next { display: none; }
+    .notes { min-height: 96px; }
+    .phone-chips { order: 7; display: flex !important; flex-wrap: wrap; gap: 8px; padding: 12px 16px max(16px, env(safe-area-inset-bottom)); }
+    .steps { grid-template-columns: 1fr; }
+    .drop { aspect-ratio: auto; min-height: 280px; }
+  }
+  .phone-chips { display: none !important; }
+  @media (pointer: coarse) { .keys { display: none; } .file { min-height: 44px; } .chip { height: 32px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="logo" aria-hidden="true"></span>
+  <span class="brand">Studio Lite</span>
+  <span class="show" id="show"></span>
+  <span class="grow"></span>
+  <nav class="chips" id="chips" aria-label="จอปลายทาง"></nav>
+  <span class="sep" aria-hidden="true"></span>
+  <span class="clock" id="clock">--:--</span>
+  <a class="full" id="full" href="/" title="เปิดหน้าควบคุมแบบเต็ม: Rundown กราฟิก ตั้งค่าจอ"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="lbl">เต็มรูปแบบ</span></a>
+</header>
+
+<section class="empty" id="empty" hidden>
+  <div class="drop">
+    <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#7fa6ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+    <h1>วางไฟล์นำเสนอที่นี่</h1>
+    <p>PowerPoint · PDF · วิดีโอ · ภาพ</p>
+    <div class="btns">
+      <button type="button" class="btn primary" data-pick><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>เลือกไฟล์</button>
+      <a class="btn" href="/" id="emptyFull">เพิ่มลิงก์ในโหมดเต็ม</a>
+    </div>
+  </div>
+  <ol class="steps">
+    <li><span class="no">1</span><span><b>เพิ่มไฟล์</b><small>ระบบแปลงเป็นสไลด์ให้เอง</small></span></li>
+    <li><span class="no">2</span><span><b>เปิดจอปลายทาง</b><small>ลิงก์ /output/led บนจอ LED</small></span></li>
+    <li><span class="no">3</span><span><b>กด ถัดไป</b><small>หรือ → บนคีย์บอร์ด</small></span></li>
+  </ol>
+</section>
+
+<div class="body" id="main" hidden>
+  <nav class="files" aria-label="งานในคลัง">
+    <span class="lb">งาน</span>
+    <div id="files" style="display:contents"></div>
+    <button type="button" class="add" data-pick><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>เพิ่มไฟล์</button>
+  </nav>
+
+  <main class="stage">
+    <div class="screenbox" id="screenbox">
+      <div class="screen" id="screen"><div class="msg">ยังไม่มีสไลด์ออกอากาศ</div></div>
+    </div>
+    <div class="transport">
+      <button type="button" id="prev" aria-label="ก่อนหน้า" title="ก่อนหน้า (←)"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <button type="button" id="next" title="ถัดไป (→)">ถัดไป<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+      <button type="button" id="black" aria-pressed="false" title="จอดำทุกจอ (B)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="currentColor"/></svg><span>จอดำ</span></button>
+    </div>
+    <div class="strip" id="strip" aria-label="สไลด์ของงานที่เลือก"></div>
+  </main>
+
+  <aside class="side">
+    <div class="next">
+      <span class="lb">ถัดไป</span>
+      <div class="box" id="nextBox"></div>
+      <span class="cap" id="nextCap"></span>
+    </div>
+    <div class="notes"><span class="lb">โน้ต</span><div class="tx none" id="notes">ไม่มีโน้ตสำหรับสไลด์นี้</div></div>
+    <div class="keys"><kbd>→</kbd>ถัดไป <kbd>←</kbd>ก่อนหน้า <kbd>B</kbd>จอดำ <kbd>P</kbd>วิดีโอ</div>
+  </aside>
+  <nav class="phone-chips" id="phoneChips" aria-label="จอปลายทาง"></nav>
+</div>
+
+<input type="file" id="fileInput" multiple hidden accept=".ppt,.pptx,.pps,.ppsx,.odp,.pdf,.png,.jpg,.jpeg,.webp,.mp4,.mov,.webm,.mkv,.avi,.wmv">
+<div class="call" id="call" role="alert" hidden><div><b id="callText"></b><small id="callTime"></small></div><button type="button" id="callOk">รับทราบ</button></div>
+<div class="toast" id="toast" role="status"></div>
+<script src="/static/media.js"></script>
+<script src="/static/lite.js"></script>
+</body>
+</html>

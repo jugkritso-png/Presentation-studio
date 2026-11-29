@@ -63,6 +63,7 @@ sed -e 's#/static/##g' -e "s#</title>#</title>\n$inject#" "$ROOT/public/control.
 sed -e 's#/static/##g' -e "s#</title>#</title>\n$inject#" "$ROOT/public/output.html" > "$OUT/output.html"
 sed -e 's#/static/##g' -e "s#</title>#</title>\n$inject#" "$ROOT/public/presenter.html" > "$OUT/presenter.html"
 sed -e 's#/static/##g' -e "s#</title>#</title>\n$inject#" "$ROOT/public/remote.html" > "$OUT/remote.html"
+sed -e 's#/static/##g' -e "s#</title>#</title>\n$inject#" "$ROOT/public/lite.html" > "$OUT/lite.html"
 # QR ของลิงก์รีโมตบนเว็บเดโม (สร้างด้วยโปรแกรมจริง)
 curl -fs --get --data-urlencode "text=${DEMO_URL:-https://jugkritso-png.github.io/Presentation-studio/}remote.html" "$B/api/qr" > "$OUT/demo-data/remote-qr.svg"
 touch "$OUT/.nojekyll"
