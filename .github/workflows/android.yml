@@ -1,11 +1,10 @@
 # APK สำหรับ Android (มือถือ / แท็บเล็ต / Android TV) — เชื่อมกับเซิร์ฟเวอร์ในสตูดิโอ
-# ไฟล์ APK อยู่ใน Actions → Android → Artifacts และแนบใน Release เมื่อ push tag v*
+# ไฟล์ APK อยู่ใน Actions → Android → Artifacts (APK ใน Release สร้างโดย build.yml)
 name: Android
 
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
     paths: ["android/**", ".github/workflows/android.yml"]
   workflow_dispatch:
 
@@ -32,7 +31,3 @@ jobs:
         with:
           name: presentation-studio-android
           path: presentation-studio-android.apk
-      - if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: presentation-studio-android.apk
