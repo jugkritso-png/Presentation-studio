@@ -6,6 +6,11 @@ on:
     branches: ["**"]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "ติดแท็กเวอร์ชันให้ image (เช่น 2.0.0)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -29,7 +34,8 @@ jobs:
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=${{ inputs.version }},enable=${{ inputs.version != '' }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || inputs.version != '' }}
       - uses: docker/build-push-action@v6
         with:
           context: .

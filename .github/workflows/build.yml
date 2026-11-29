@@ -1,6 +1,7 @@
 # ทดสอบ + build โปรแกรมพร้อมใช้ทุกระบบปฏิบัติการ
 # - ทุก push: ไฟล์ zip อยู่ในหน้า Actions → run นั้น → Artifacts
-# - push tag v* (เช่น v2.0.0): สร้าง GitHub Release พร้อมไฟล์ให้ดาวน์โหลด
+# - push tag v* (เช่น v2.0.0) หรือกด Run workflow แล้วใส่ release_tag:
+#   สร้าง GitHub Release พร้อมไฟล์ zip ทุกระบบ + APK ให้ดาวน์โหลด
 name: Build
 
 on:
@@ -9,6 +10,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "สร้าง Release ด้วยแท็กนี้ (เช่น v2.0.0) — เว้นว่าง = build อย่างเดียว"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -59,9 +65,29 @@ jobs:
           name: presentation-studio-${{ matrix.name }}
           path: presentation-studio-${{ matrix.name }}.zip
 
+  # APK แนบใน Release (build ตามปกติอยู่ใน android.yml)
+  android:
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - run: gradle -p android assembleRelease --no-daemon
+      - run: cp android/app/build/outputs/apk/release/app-release.apk presentation-studio-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: presentation-studio-android
+          path: presentation-studio-android.apk
+
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+    needs: [build, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -69,5 +95,11 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: "*.zip"
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: Presentation Studio ${{ inputs.release_tag || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          files: |
+            *.zip
+            *.apk
           generate_release_notes: true
