@@ -60,7 +60,7 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
         s.setAllowFileAccess(false);
-        s.setUserAgentString(s.getUserAgentString() + " PresentationStudioApp/2.0");
+        s.setUserAgentString(s.getUserAgentString() + " PresentationStudioApp/2.1");
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);

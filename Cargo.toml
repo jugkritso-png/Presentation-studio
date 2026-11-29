@@ -1,6 +1,6 @@
 [package]
 name = "presentation-studio"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
 description = "Studio presentation system: play PPT/PDF to LED walls and live-streaming outputs"
 license = "CC0-1.0"
