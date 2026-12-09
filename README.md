@@ -275,6 +275,8 @@ cloudflared tunnel run --url http://localhost:3000 studio
 
 ## การตั้งค่าเซิร์ฟเวอร์ (Environment variables)
 
+> ตรวจสถานะ: `GET /healthz` (ไม่ต้องล็อกอิน) ตอบ 200 เมื่อเซิร์ฟเวอร์ทำงานและเขียนโฟลเดอร์ข้อมูลได้ · `presentation-studio --healthcheck` ใช้ใน Docker HEALTHCHECK
+>
 > เพิ่มเติม: `DISCOVERY=0` ปิดการค้นหาอัตโนมัติ · `DISCOVERY_PORT` (ค่าเริ่มต้น 38200) · `PS_NAME` ชื่อที่แสดงในแอปตอนค้นหา
 
 | ตัวแปร | ค่าเริ่มต้น | คำอธิบาย |
