@@ -1,7 +1,7 @@
 # ทดสอบ + build โปรแกรมพร้อมใช้ทุกระบบปฏิบัติการ
 # - ทุก push: ไฟล์ zip อยู่ในหน้า Actions → run นั้น → Artifacts
 # - push tag v* (เช่น v2.0.0) หรือกด Run workflow แล้วใส่ release_tag:
-#   สร้าง GitHub Release พร้อมไฟล์ zip ทุกระบบ + APK ให้ดาวน์โหลด
+#   สร้าง GitHub Release: Windows / Linux (.zip), macOS (.dmg แบบ Universal), Android (.apk)
 name: Build
 
 on:
@@ -65,6 +65,29 @@ jobs:
           name: presentation-studio-${{ matrix.name }}
           path: presentation-studio-${{ matrix.name }}.zip
 
+  # macOS: รวมโปรแกรม Apple Silicon + Intel เป็นแอปเดียว แล้วแพ็กเป็น .dmg
+  macos-dmg:
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: presentation-studio-macos-*
+          merge-multiple: true
+      - name: Build .dmg
+        run: |
+          set -euo pipefail
+          for a in apple-silicon intel; do unzip -q "presentation-studio-macos-$a.zip"; done
+          bash packaging/macos-dmg/make-dmg.sh \
+            presentation-studio-macos-apple-silicon/presentation-studio \
+            presentation-studio-macos-intel/presentation-studio \
+            presentation-studio-macos.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: presentation-studio-macos-dmg
+          path: presentation-studio-macos.dmg
+
   # APK แนบใน Release (build ตามปกติอยู่ใน android.yml)
   android:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
@@ -99,7 +122,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
-    needs: [build, android]
+    needs: [build, macos-dmg, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -112,6 +135,8 @@ jobs:
           target_commitish: ${{ github.sha }}
           make_latest: true
           files: |
-            *.zip
-            *.apk
+            presentation-studio-windows-*.zip
+            presentation-studio-linux-*.zip
+            presentation-studio-macos.dmg
+            presentation-studio-android.apk
           generate_release_notes: true
