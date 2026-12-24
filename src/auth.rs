@@ -70,7 +70,7 @@ impl Auth {
         let remote = saved["remoteToken"].as_str().map(String::from).unwrap_or_else(|| random_hex(12));
         let out = serde_json::json!({ "secret": secret, "outputToken": token, "remoteToken": remote });
         if out != saved {
-            let _ = std::fs::write(&file, serde_json::to_vec_pretty(&out).unwrap_or_default());
+            let _ = crate::fsutil::write_atomic(&file, &serde_json::to_vec_pretty(&out).unwrap_or_default());
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;

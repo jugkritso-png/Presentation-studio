@@ -8,6 +8,7 @@
 mod auth;
 mod convert;
 mod discovery;
+mod fsutil;
 mod links;
 mod model;
 mod pptx;
@@ -206,7 +207,7 @@ impl App {
 
     fn write_state_now(&self) {
         let json = serde_json::to_vec_pretty(&self.studio.lock().unwrap().state).unwrap_or_default();
-        if let Err(e) = std::fs::write(&self.cfg.state_file, json) {
+        if let Err(e) = fsutil::write_atomic(&self.cfg.state_file, &json) {
             eprintln!("บันทึกสถานะไม่สำเร็จ: {e}");
         }
     }
@@ -238,7 +239,9 @@ impl App {
 
     async fn save_meta(&self, meta: &Meta) {
         if let Ok(json) = serde_json::to_vec_pretty(meta) {
-            let _ = tokio::fs::write(self.meta_path(&meta.id), json).await;
+            if let Err(e) = fsutil::write_atomic_async(self.meta_path(&meta.id), json).await {
+                eprintln!("บันทึกข้อมูลงาน {} ไม่สำเร็จ: {e}", meta.id);
+            }
         }
     }
 }
@@ -378,6 +381,31 @@ async fn media(
         }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+/// ตรวจว่าเซิร์ฟเวอร์ยังตอบ และเขียนโฟลเดอร์ข้อมูลได้ (ไม่ต้องล็อกอิน ไม่มีข้อมูลลับ) — ใช้กับ Docker HEALTHCHECK / ระบบเฝ้าระวัง
+async fn healthz(State(app): State<Shared>) -> Response {
+    let probe = app.cfg.data_dir.join(".healthz");
+    let writable = fsutil::write_atomic_async(probe, b"ok".to_vec()).await.is_ok();
+    let code = if writable { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    let body = json!({ "ok": writable, "version": env!("CARGO_PKG_VERSION"), "dataWritable": writable });
+    (code, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+}
+
+/// `presentation-studio --healthcheck`: ถาม /healthz ของเซิร์ฟเวอร์ในเครื่องนี้ (ใช้ใน Docker โดยไม่ต้องมี curl)
+fn run_healthcheck() -> ! {
+    use std::io::{Read, Write};
+    let port = std::env::var("PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(3000);
+    let ok = (|| -> std::io::Result<bool> {
+        let mut s = std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_secs(3))?;
+        s.set_read_timeout(Some(Duration::from_secs(5)))?;
+        s.write_all(b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")?;
+        let mut buf = String::new();
+        s.read_to_string(&mut buf)?;
+        Ok(buf.starts_with("HTTP/1.1 200"))
+    })()
+    .unwrap_or(false);
+    std::process::exit(if ok { 0 } else { 1 });
 }
 
 async fn api_info(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers: HeaderMap) -> Response {
@@ -1503,6 +1531,9 @@ async fn main() {
     {
         let _ = std::process::Command::new("cmd").args(["/C", "chcp", "65001"]).stdout(std::process::Stdio::null()).status();
     }
+    if std::env::args().any(|a| a == "--healthcheck") {
+        run_healthcheck();
+    }
     let cfg = Config::from_env();
     std::fs::create_dir_all(&cfg.pres_dir).expect("สร้างโฟลเดอร์ข้อมูลไม่สำเร็จ");
     std::fs::create_dir_all(&cfg.upload_dir).ok();
@@ -1588,6 +1619,7 @@ async fn main() {
         .route("/logout", post(logout))
         .route("/output/{name}", get(output_page))
         .route("/presenter", get(presenter_page))
+        .route("/healthz", get(healthz))
         .route("/remote", get(remote_page))
         .route("/lite", get(lite_page))
         .route("/api/qr", get(api_qr))

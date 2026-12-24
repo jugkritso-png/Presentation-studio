@@ -18,4 +18,6 @@ COPY --from=build /src/target/release/presentation-studio /usr/local/bin/present
 ENV DATA_DIR=/data PORT=3000 HOST=0.0.0.0 NO_BROWSER=1
 VOLUME /data
 EXPOSE 3000
+# Docker รู้ได้ว่าเซิร์ฟเวอร์ค้าง / ดิสก์เขียนไม่ได้ (docker ps แสดง unhealthy)
+HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 CMD ["presentation-studio", "--healthcheck"]
 CMD ["presentation-studio"]

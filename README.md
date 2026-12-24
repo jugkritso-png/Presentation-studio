@@ -55,8 +55,7 @@
 | ระบบ | ไฟล์ | เริ่มใช้ |
 |---|---|---|
 | Windows 10/11 | `presentation-studio-windows-x64.zip` | แตกไฟล์ → ดับเบิลคลิก `install-tools.bat` (ครั้งแรก) → ดับเบิลคลิก `presentation-studio.exe` |
-| macOS (M1–M4) | `presentation-studio-macos-apple-silicon.zip` | `brew install --cask libreoffice && brew install poppler ffmpeg` → คลิกขวา `start.command` → Open |
-| macOS (Intel) | `presentation-studio-macos-intel.zip` | เหมือนด้านบน |
+| macOS (ชิป M และ Intel) | `presentation-studio-macos.dmg` | เปิดไฟล์ .dmg → ลาก **Presentation Studio** ไปที่ Applications → ครั้งแรกคลิกขวา › Open · เครื่องมือแปลงไฟล์: `brew install --cask libreoffice && brew install poppler ffmpeg` |
 | Linux x64 / ARM64 | `presentation-studio-linux-x64.zip` / `-linux-arm64.zip` | `sudo apt install libreoffice-impress poppler-utils ffmpeg fonts-thai-tlwg` → `./start.sh` |
 
 ในไฟล์ zip มี `START-HERE.txt` อธิบายทีละขั้นเป็นภาษาไทย
@@ -275,6 +274,8 @@ cloudflared tunnel run --url http://localhost:3000 studio
 
 ## การตั้งค่าเซิร์ฟเวอร์ (Environment variables)
 
+> ตรวจสถานะ: `GET /healthz` (ไม่ต้องล็อกอิน) ตอบ 200 เมื่อเซิร์ฟเวอร์ทำงานและเขียนโฟลเดอร์ข้อมูลได้ · `presentation-studio --healthcheck` ใช้ใน Docker HEALTHCHECK
+>
 > เพิ่มเติม: `DISCOVERY=0` ปิดการค้นหาอัตโนมัติ · `DISCOVERY_PORT` (ค่าเริ่มต้น 38200) · `PS_NAME` ชื่อที่แสดงในแอปตอนค้นหา
 
 | ตัวแปร | ค่าเริ่มต้น | คำอธิบาย |
