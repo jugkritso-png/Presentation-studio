@@ -76,6 +76,11 @@ codesign --verify --deep --strict "$APP"
 # หน้าต่างของ .dmg: แอป + ทางลัดไป Applications + คู่มือ
 ln -s /Applications "$WORK/stage/Applications"
 cp "$HERE/README-DMG.txt" "$WORK/stage/อ่านก่อนติดตั้ง.txt"
-hdiutil create -volname "Presentation Studio $VERSION" -srcfolder "$WORK/stage" -fs HFS+ -format UDZO -ov "$OUT"
+# hdiutil บนเครื่อง build บางครั้งติด "Resource busy" — ลองใหม่สูงสุด 3 ครั้ง
+for attempt in 1 2 3; do
+  if hdiutil create -volname "Presentation Studio $VERSION" -srcfolder "$WORK/stage" -fs HFS+ -format UDZO -ov "$OUT"; then break; fi
+  [ "$attempt" = 3 ] && { echo "สร้าง .dmg ไม่สำเร็จ"; exit 1; }
+  echo "ลองสร้าง .dmg ใหม่ (ครั้งที่ $((attempt + 1)))"; sleep 10
+done
 hdiutil verify "$OUT"
 ls -la "$OUT"
