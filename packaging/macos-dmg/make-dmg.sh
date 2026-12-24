@@ -15,6 +15,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 lipo -create "$ARM" "$X86" -output "$APP/Contents/Resources/presentation-studio"
 chmod +x "$APP/Contents/Resources/presentation-studio"
 lipo -info "$APP/Contents/Resources/presentation-studio"
+echo "▸ ไอคอน"
 
 # ไอคอน
 ICONSET="$WORK/AppIcon.iconset"
@@ -70,6 +71,7 @@ SH
 chmod +x "$APP/Contents/MacOS/launcher" "$APP/Contents/Resources/run.command"
 
 # เซ็นแบบ ad-hoc (ไม่มีใบรับรอง Apple Developer: ครั้งแรกต้องคลิกขวา › Open)
+echo "▸ เซ็นแอป"
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 
@@ -78,9 +80,14 @@ ln -s /Applications "$WORK/stage/Applications"
 cp "$HERE/README-DMG.txt" "$WORK/stage/อ่านก่อนติดตั้ง.txt"
 # hdiutil บนเครื่อง build บางครั้งติด "Resource busy" — ลองใหม่สูงสุด 3 ครั้ง
 for attempt in 1 2 3; do
-  if hdiutil create -volname "Presentation Studio $VERSION" -srcfolder "$WORK/stage" -fs HFS+ -format UDZO -ov "$OUT"; then break; fi
+  # จำกัดเวลา 5 นาทีต่อครั้ง (บางครั้ง hdiutil ค้างโดยไม่ตอบ) — macOS ไม่มีคำสั่ง timeout จึงใช้ perl alarm
+  echo "▸ hdiutil create (ครั้งที่ $attempt)"
+  if perl -e 'alarm 300; exec @ARGV' hdiutil create -verbose -volname "Presentation Studio $VERSION" -srcfolder "$WORK/stage" -fs HFS+ -format UDZO -ov "$OUT"; then break; fi
+  hdiutil info | grep -i "Presentation Studio" -A2 || true
+  for d in $(hdiutil info | awk '/Presentation Studio/{print $1}' | grep '^/dev/'); do hdiutil detach -force "$d" || true; done
   [ "$attempt" = 3 ] && { echo "สร้าง .dmg ไม่สำเร็จ"; exit 1; }
   echo "ลองสร้าง .dmg ใหม่ (ครั้งที่ $((attempt + 1)))"; sleep 10
 done
-hdiutil verify "$OUT"
+echo "▸ ตรวจไฟล์ .dmg"
+perl -e 'alarm 120; exec @ARGV' hdiutil verify "$OUT"
 ls -la "$OUT"
