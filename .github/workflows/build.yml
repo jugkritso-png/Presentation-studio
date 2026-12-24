@@ -35,8 +35,6 @@ jobs:
       matrix:
         include:
           - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc, exe: presentation-studio.exe }
-          - { name: macos-apple-silicon, os: macos-latest, target: aarch64-apple-darwin, exe: presentation-studio }
-          - { name: macos-intel, os: macos-latest, target: x86_64-apple-darwin, exe: presentation-studio }
           - { name: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, exe: presentation-studio }
           - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, exe: presentation-studio }
     runs-on: ${{ matrix.os }}
@@ -57,7 +55,7 @@ jobs:
           mkdir -p "$PKG/tools"
           cp "target/${{ matrix.target }}/release/${{ matrix.exe }}" "$PKG/"
           cp README.md LICENSE "$PKG/"
-          cp "packaging/${{ startsWith(matrix.name, 'windows') && 'windows' || startsWith(matrix.name, 'macos') && 'macos' || 'linux' }}/"* "$PKG/"
+          cp "packaging/${{ startsWith(matrix.name, 'windows') && 'windows' || 'linux' }}/"* "$PKG/"
           echo "แตกไฟล์ poppler / ffmpeg / LibreOffice แบบ portable ไว้ในโฟลเดอร์นี้ได้ โปรแกรมจะหาเจอเอง" > "$PKG/tools/README.txt"
           if [ "${{ runner.os }}" = "Windows" ]; then 7z a -tzip "$PKG.zip" "$PKG" >/dev/null; else zip -qr "$PKG.zip" "$PKG"; fi
       - uses: actions/upload-artifact@v4
@@ -65,23 +63,29 @@ jobs:
           name: presentation-studio-${{ matrix.name }}
           path: presentation-studio-${{ matrix.name }}.zip
 
-  # macOS: รวมโปรแกรม Apple Silicon + Intel เป็นแอปเดียว แล้วแพ็กเป็น .dmg
-  macos-dmg:
-    needs: build
+  # macOS: ทำทุกอย่างในเครื่อง Mac เครื่องเดียว (GitHub ให้เครื่อง Mac พร้อมกันได้น้อย งานที่รอเครื่องนานจะถูกยกเลิก)
+  # build ทั้ง Apple Silicon และ Intel → รวมเป็นแอป Universal → แพ็กเป็น .dmg
+  macos:
+    needs: test
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          pattern: presentation-studio-macos-*
-          merge-multiple: true
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-universal
+      - name: Build (Apple Silicon + Intel)
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
       - name: Build .dmg
         run: |
-          set -euo pipefail
-          for a in apple-silicon intel; do unzip -q "presentation-studio-macos-$a.zip"; done
           bash packaging/macos-dmg/make-dmg.sh \
-            presentation-studio-macos-apple-silicon/presentation-studio \
-            presentation-studio-macos-intel/presentation-studio \
+            target/aarch64-apple-darwin/release/presentation-studio \
+            target/x86_64-apple-darwin/release/presentation-studio \
             presentation-studio-macos.dmg
       - uses: actions/upload-artifact@v4
         with:
@@ -122,7 +126,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
-    needs: [build, macos-dmg, android]
+    needs: [build, macos, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
